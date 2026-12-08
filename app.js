@@ -2315,10 +2315,165 @@ async function renderFinance(selectedPeriod={}){
  await renderReport(selectedPeriod.from,selectedPeriod.to);
 }
 async function renderAttendance(){
- const root=$("module-content");root.replaceChildren();if(canOperate("attendance","create")){const f=makeForm("event-form","행사 만들기");f.prepend(makeField("행사 날짜","a-date","date",new Date().toISOString().slice(0,10)));f.prepend(makeField("행사명","a-title","text","","예: 정기 운동"));f.prepend(makeField("내용","a-desc","text","","선택 입력"));f.addEventListener("submit",async e=>{e.preventDefault();const b=f.querySelector('[type="submit"]');setBusy(b,true,"생성 중…");try{const data={organization_id:selectedOrg.id,event_date:$("a-date").value,title:$("a-title").value.trim(),description:$("a-desc").value.trim()||null,created_by:currentUserId};if(!data.title||!data.event_date)throw new Error("행사 날짜와 이름을 입력해 주세요.");const q=await supabase.from("attendance_events").insert(data).select("id").single();if(q.error)throw q.error;activeAttendanceEvent=q.data.id;toast("행사 생성 완료");renderAttendance();}catch(e){moduleMsg(e.message);}finally{setBusy(b,false);}});root.append(f);}
- const er=await supabase.from("attendance_events").select("id,event_date,title").eq("organization_id",selectedOrg.id).order("event_date",{ascending:false});if(er.error)throw er.error;const events=er.data||[];if(!events.length){root.append(el("p","등록된 행사가 없습니다.","muted"));return;}const wrap=makeSelect("행사 선택","a-event",events.map(x=>[x.id,x.event_date+" · "+x.title]),activeAttendanceEvent||events[0].id);root.append(wrap);const host=el("div");root.append(host);const select=wrap.querySelector("select");
- async function load(){activeAttendanceEvent=select.value;const [people,rr]=await Promise.all([peopleList(),supabase.from("attendance_records").select("person_id,is_present").eq("organization_id",selectedOrg.id).eq("event_id",select.value)]);if(rr.error)throw rr.error;const map=new Map((rr.data||[]).map(x=>[x.person_id,x.is_present]));const rows=people.map(p=>{const cb=el("input");cb.type="checkbox";cb.checked=!!map.get(p.id);cb.disabled=!(canOperate("attendance","create") && canOperate("attendance","update"));const label=el("label","참석");label.prepend(cb);return[p.full_name,label];});const table=makeTable(["회원","참석 여부"],rows);host.replaceChildren(table);const eventInfo=events.find(x=>x.id===select.value);host.append(act("현재 행사 출석 명단 CSV 다운로드","button-ghost",()=>downloadCsv("모모_출석명단_"+(eventInfo?.event_date||"")+".csv",["행사일","행사명","회원","출석"],people.map(p=>[eventInfo?.event_date||"",eventInfo?.title||"",p.full_name,map.get(p.id)?"참석":"불참"]))));const count=rows.filter(x=>x[1].querySelector("input")?.checked).length;host.prepend(el("p","전체 "+people.length+"명 · 참석 "+count+"명 · 불참 "+(people.length-count)+"명 · 참석률 "+(people.length?Math.round(count/people.length*100):0)+"%","attendance-summary"));if(canOperate("attendance","create") && canOperate("attendance","update"))host.append(act("출석 저장","button-primary",async ev=>{const b=ev.currentTarget;setBusy(b,true,"저장 중…");try{const records=[...table.querySelectorAll("tbody tr")].map((tr,i)=>({organization_id:selectedOrg.id,event_id:select.value,person_id:people[i].id,is_present:!!tr.querySelector("input")?.checked,updated_by:currentUserId,updated_at:new Date().toISOString()}));const q=await supabase.from("attendance_records").upsert(records,{onConflict:"organization_id,event_id,person_id"});if(q.error)throw q.error;toast("출석 저장 완료");await load();}catch(e){moduleMsg(e.message);}finally{setBusy(b,false);}}));}
- select.addEventListener("change",()=>load().catch(e=>moduleMsg(e.message)));await load();
+ const root=$("module-content");
+ const organizationId=selectedOrg.id;
+ root.replaceChildren();
+ const result=await supabase.from("attendance_events").select("id,event_date,title")
+  .eq("organization_id",organizationId).order("event_date",{ascending:false}).order("created_at",{ascending:false});
+ if(result.error)throw result.error;
+ if(selectedOrg?.id!==organizationId||activeModule!=="attendance")return;
+ const events=result.data||[];
+ const actions=el("div",null,"module-tools");
+ if(canOperate("attendance","create")){
+  actions.append(act("＋ 새 행사 등록","button-primary",()=>{
+   const dialog=el("dialog",null,"dialog attendance-entry-dialog");
+   const heading=el("div",null,"dialog-head");
+   const title=el("h2","새 행사 등록");
+   title.id="attendance-entry-title";
+   dialog.setAttribute("aria-labelledby",title.id);
+   const close=act("닫기","button-ghost",()=>closeModuleDialog(dialog));
+   heading.append(title,close);
+   const form=makeForm("event-form","행사 등록");
+   const date=makeField("행사 날짜","a-date","date",localToday());
+   const name=makeField("행사명","a-title","text","","예: 정기 운동");
+   const description=makeField("내용 (선택)","a-desc","text","","");
+   const message=el("p",null,"message");
+   message.setAttribute("role","status");
+   form.prepend(date,name,description);
+   form.addEventListener("submit",async event=>{
+    event.preventDefault();
+    if(selectedOrg?.id!==organizationId)return;
+    const button=form.querySelector('[type="submit"]');
+    setBusy(button,true,"등록 중…");
+    close.disabled=true;
+    message.textContent="";
+    try{
+     const data={organization_id:organizationId,event_date:date.querySelector("input").value,title:name.querySelector("input").value.trim(),description:description.querySelector("input").value.trim()||null,created_by:currentUserId};
+     if(!data.title||!data.event_date)throw new Error("행사 날짜와 이름을 입력해 주세요.");
+     const q=await supabase.from("attendance_events").insert(data).select("id").single();
+     if(q.error)throw q.error;
+     activeAttendanceEvent=q.data.id;
+     if(dialog.open)closeModuleDialog(dialog);
+     toast("행사를 등록했습니다.");
+     if(activeModule==="attendance"&&selectedOrg?.id===organizationId&&$("module-dialog").open)await renderAttendance();
+    }catch(error){message.textContent=error.message;}
+    finally{setBusy(button,false);close.disabled=false;}
+   });
+   dialog.addEventListener("cancel",event=>{if(close.disabled)event.preventDefault();});
+   dialog.addEventListener("close",()=>dialog.remove());
+   dialog.append(heading,message,form);
+   root.append(dialog);
+   if(!openModuleDialog(dialog))dialog.remove();
+  }));
+ }
+ if(!events.length){
+  root.append(el("p","등록된 행사가 없습니다.","muted"),actions);
+  return;
+ }
+ const selectedEvent=events.find(event=>event.id===activeAttendanceEvent)||events[0];
+ const picker=makeSelect("행사 선택","a-event",events.map(event=>[event.id,event.event_date+" · "+event.title]),selectedEvent.id);
+ const select=picker.querySelector("select");
+ const summary=el("p",null,"attendance-summary");
+ const host=el("div");
+ summary.setAttribute("role","status");
+ root.append(picker,summary,actions,host);
+ const canSave=canOperate("attendance","create")&&canOperate("attendance","update");
+ let requestNumber=0;
+ let loadedEventId=selectedEvent.id;
+ let hasChanges=false;
+
+ async function load(){
+  const event=events.find(item=>item.id===select.value);
+  if(!event)return;
+  const request=++requestNumber;
+  summary.textContent="출석 현황을 불러오는 중…";
+  host.replaceChildren();
+  const [people,records]=await Promise.all([
+   peopleList(),
+   supabase.from("attendance_records").select("person_id,is_present")
+    .eq("organization_id",organizationId).eq("event_id",event.id)
+  ]);
+  if(request!==requestNumber||selectedOrg?.id!==organizationId)return;
+  if(records.error){
+   summary.textContent="출석 현황을 불러오지 못했습니다.";
+   moduleMsg(records.error.message);
+   return;
+  }
+  activeAttendanceEvent=event.id;
+  loadedEventId=event.id;
+  hasChanges=false;
+  const stored=new Map((records.data||[]).map(record=>[record.person_id,record.is_present]));
+  const list=el("ul",null,"attendance-member-list");
+  const inputs=people.map(person=>{
+   const checkbox=el("input");
+   checkbox.type="checkbox";
+   checkbox.checked=!!stored.get(person.id);
+   checkbox.disabled=!canSave;
+   checkbox.setAttribute("aria-label",person.full_name+" 참석");
+   const status=el("span",checkbox.checked?"참석":"불참");
+   const row=el("li");
+   const label=el("label");
+   const marker=el("span",null,"attendance-member-check");
+   marker.append(checkbox,status);
+   label.append(el("strong",person.full_name),marker);
+   row.append(label);
+   list.append(row);
+   return {person,checkbox,status};
+  });
+  function updateSummary(){
+   const count=inputs.filter(item=>item.checkbox.checked).length;
+   const rate=inputs.length?Math.round(count/inputs.length*100):0;
+   summary.textContent="전체 "+inputs.length+"명 · 참석 "+count+"명 · 불참 "+(inputs.length-count)+"명 · 참석률 "+rate+"%";
+  }
+  for(const {checkbox,status} of inputs){
+   checkbox.addEventListener("change",()=>{
+    status.textContent=checkbox.checked?"참석":"불참";
+    hasChanges=inputs.some(item=>item.checkbox.checked!==!!stored.get(item.person.id));
+    updateSummary();
+   });
+  }
+  const tools=el("div",null,"module-tools");
+  if(canSave&&inputs.length){
+   const save=act("출석 저장","button-primary",async()=>{
+    if(selectedOrg?.id!==organizationId)return;
+    setBusy(save,true,"저장 중…");
+    select.disabled=true;
+    for(const {checkbox} of inputs)checkbox.disabled=true;
+    try{
+     const now=new Date().toISOString();
+     const records=inputs.map(({person,checkbox})=>({organization_id:organizationId,event_id:event.id,person_id:person.id,is_present:checkbox.checked,updated_by:currentUserId,updated_at:now}));
+     const q=await supabase.from("attendance_records").upsert(records,{onConflict:"organization_id,event_id,person_id"});
+     if(q.error)throw q.error;
+     hasChanges=false;
+     toast("출석 저장 완료");
+     await load();
+    }catch(error){moduleMsg(error.message);}
+    finally{
+     setBusy(save,false);
+     select.disabled=false;
+     for(const {checkbox} of inputs)checkbox.disabled=false;
+    }
+   });
+   tools.append(save);
+  }
+  tools.append(act("출석 명단 CSV 다운로드","button-ghost",()=>downloadCsv(
+   "모모_출석명단_"+event.event_date+".csv",
+   ["행사일","행사명","회원","출석"],
+   people.map(person=>[event.event_date,event.title,person.full_name,stored.get(person.id)?"참석":"불참"])
+  )));
+  host.append(tools,inputs.length?list:el("p","등록된 회원이 없습니다.","muted"));
+  updateSummary();
+ }
+
+ select.addEventListener("change",()=>{
+  if(hasChanges&&!confirm("저장하지 않은 출석 체크가 있습니다. 다른 행사를 볼까요?")){
+   select.value=loadedEventId;
+   return;
+  }
+  moduleMsg("");
+  load().catch(error=>moduleMsg(error.message));
+ });
+ await load();
 }
 
 $("back-btn").addEventListener("click",()=>showView("dashboard-view"));
