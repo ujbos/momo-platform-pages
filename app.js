@@ -1723,7 +1723,7 @@ async function renderPeople(editId){
   f.addEventListener("submit",async e=>{e.preventDefault();const b=f.querySelector('[type="submit"]');setBusy(b,true,"저장 중…");try{const data={organization_id:selectedOrg.id,full_name:$("p-name").value.trim(),phone:$("p-phone").value.trim()||null,member_grade:$("p-grade").value,graduation_cohort:$("p-cohort").value?Number($("p-cohort").value):null,payment_plan:$("p-plan").value,is_active:true,updated_at:new Date().toISOString()};if(!data.full_name)throw new Error("이름을 입력해 주세요.");const q=p?await supabase.from("organization_people").update(data).eq("organization_id",selectedOrg.id).eq("id",p.id):await supabase.from("organization_people").insert(data);if(q.error)throw q.error;toast(p?"회원 정보 수정 완료":"회원 등록 완료");await renderPeople();}catch(err){moduleMsg(err.message);}finally{setBusy(b,false);}});
   root.append(f);
  }
- const search=el("input");search.className="module-search";search.placeholder="이름 또는 전화번호 검색";const host=el("div");root.append(search);
+ const search=el("input");search.className="module-search";search.type="search";search.placeholder="이름 또는 전화번호 검색";search.setAttribute("aria-label","회원 이름 또는 전화번호 검색");const host=el("div");root.append(search);
  const tools=el("div",null,"module-tools");
  tools.append(act("회원 명단 엑셀용 CSV 다운로드","button-ghost",()=>downloadCsv("모모_회원명단.csv",["졸업기수","이름","전화번호","회원등급","회비방식"],people.map(p=>[p.graduation_cohort||"",p.full_name,p.phone||"",p.member_grade,p.payment_plan]))));
  if(canOperate("members","create")){
@@ -1788,7 +1788,50 @@ async function renderPeople(editId){
  }else root.append(tools);
 
  root.append(host);
- const paint=()=>{const term=search.value.toLowerCase();const rows=people.filter(p=>(p.full_name+" "+(p.phone||"")).toLowerCase().includes(term)).map(p=>{const actions=el("div",null,"module-actions");if(canOperate("members","update")){actions.append(act("수정","button-ghost",()=>renderPeople(p.id)));actions.append(act("비활성","button-danger",async()=>{if(!confirm(p.full_name+" 회원을 비활성화할까요?"))return;const r=await supabase.from("organization_people").update({is_active:false,updated_at:new Date().toISOString()}).eq("organization_id",selectedOrg.id).eq("id",p.id);if(r.error)moduleMsg(r.error.message);else{toast("회원이 비활성화되었습니다.");renderPeople();}}));}return[p.graduation_cohort?p.graduation_cohort+"회":"-",p.full_name,p.phone||"-",p.member_grade,p.payment_plan==="annual"?"연납":p.payment_plan==="monthly"?"월납":"제외",actions];});host.replaceChildren(makeTable(["기수","이름","전화번호","회원등급","회비","관리"],rows));};
+ const paint=()=>{
+  const term=search.value.trim().toLowerCase();
+  const phoneTerm=term.replace(/[\s.()-]/g,"");
+  const searchByPhone=/^\d+$/.test(phoneTerm);
+  const matches=people.filter(person=>{
+   const phone=person.phone||"";
+   return (person.full_name+" "+phone).toLowerCase().includes(term)
+     || (searchByPhone && phone.replace(/[\s.()-]/g,"").includes(phoneTerm));
+  });
+  if(!matches.length){
+   host.replaceChildren(el("p",term?"검색 결과가 없습니다.":"등록된 회원이 없습니다.","muted"));
+   return;
+  }
+  const canEdit=canOperate("members","update");
+  const headers=["기수","이름","전화번호","회원등급","회비 방식"];
+  if(canEdit)headers.push("관리");
+  const rows=matches.map(person=>{
+   const cells=[
+    person.graduation_cohort?person.graduation_cohort+"회":"-",
+    person.full_name,
+    person.phone||"-",
+    person.member_grade,
+    person.payment_plan==="annual"?"연납":person.payment_plan==="monthly"?"월납":"제외"
+   ];
+   if(canEdit){
+    const actions=el("div",null,"module-actions");
+    actions.append(act("수정","button-ghost",()=>renderPeople(person.id)));
+    actions.append(act("비활성","button-danger",async()=>{
+     if(!confirm(person.full_name+" 회원을 비활성화할까요?"))return;
+     const result=await supabase.from("organization_people").update({is_active:false,updated_at:new Date().toISOString()}).eq("organization_id",selectedOrg.id).eq("id",person.id);
+     if(result.error)moduleMsg(result.error.message);
+     else{toast("회원이 비활성화되었습니다.");renderPeople();}
+    }));
+    cells.push(actions);
+   }
+   return cells;
+  });
+  const table=makeTable(headers,rows);
+  table.classList.add("member-list");
+  for(const row of table.querySelectorAll("tbody tr")){
+   Array.from(row.cells).forEach((cell,index)=>{cell.dataset.memberLabel=headers[index];});
+  }
+  host.replaceChildren(table);
+ };
  search.addEventListener("input",paint);paint();
 }
 async function sendOrganizationEventNotification(type,title,body,targetId=null) {
