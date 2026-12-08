@@ -2640,11 +2640,16 @@ async function renderAttendance(){
    });
    tools.append(save);
   }
-  tools.append(act("출석 명단 CSV 다운로드","button-ghost",()=>downloadCsv(
-   "모모_출석명단_"+event.event_date+".csv",
-   ["행사일","행사명","회원","출석"],
-   people.map(person=>[event.event_date,event.title,person.full_name,stored.get(person.id)?"참석":"불참"])
-  )));
+  tools.append(act("저장된 출석 명단 CSV 다운로드","button-ghost",()=>{
+   if(hasChanges){moduleMsg("변경한 출석을 먼저 저장한 후 다운로드해 주세요.");return;}
+   if(!stored.size){moduleMsg("아직 저장된 출석 기록이 없습니다.");return;}
+   downloadCsv(
+    "모모_출석명단_"+event.event_date+".csv",
+    ["행사일","행사명","팀(현재 배정)","회원","출석"],
+    [...people].sort((a,b)=>teamFor(a).localeCompare(teamFor(b),"ko"))
+     .map(person=>[event.event_date,event.title,teamFor(person)||"팀 미지정",person.full_name,stored.has(person.id)?(stored.get(person.id)?"참석":"불참"):"미기록"])
+   );
+  }));
   const names=[...new Set(people.map(teamFor).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"ko"));
   if(names.length){
    const options=[["all","전체 회원"],...names.map(name=>["team:"+name,name])];
