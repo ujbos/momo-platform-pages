@@ -18,7 +18,7 @@ if (inviteQueryToken && /^[a-f0-9]{64}$/i.test(inviteQueryToken)) {
   history.replaceState({}, document.title, location.pathname + location.hash);
 }
 
-const { moduleRegistry, moduleInfo, moduleCategories } = await import("./modules/registry.mjs");
+const { moduleRegistry, moduleInfo, moduleCategories } = await import("./modules/registry.mjs?v=20261208-polls");
 const { modulePermissionCatalog, modulePermissionActions } = await import("./modules/permissions.mjs");
 const organizationTemplates = {
  sports:{base:["members","schedule","attendance","notices"],extra:["dues","finance","photos","resources","meals","tournament"]},
@@ -35,6 +35,7 @@ function renderOrganizationModuleChoices(type){
  const host=$("org-module-options");if(!host)return;host.replaceChildren();
  const t=organizationTemplates[type]||organizationTemplates.other;
  const base=new Set(t.base),available=Object.keys(moduleInfo);
+ if(base.has("schedule"))base.add("polls");
  const search=el("input");search.type="search";search.className="org-module-search";
  search.placeholder="🔎 관리항목 검색 (예: 회비, 출석, 사진)";search.setAttribute("aria-label","관리항목 검색");
  const summary=el("p","기본 항목은 미리 선택되어 있습니다. 필요한 항목을 검색해 추가하세요.","org-module-selection-summary");
@@ -1715,6 +1716,7 @@ async function openModule(key){
   else if(key==="finance")await renderFinance();
   else if(key==="attendance")await renderAttendance();
   else if(key==="schedule")await renderSchedules();
+  else if(key==="polls")await renderPolls();
   else if(key==="notices")await renderNotices();
   else if(key==="photos")await renderPhotos();
   else if(key==="resources")await renderResources();
@@ -3282,6 +3284,188 @@ function openScheduleSurvey(schedule,root,organization){
  });
 }
 
+async function renderPolls(){
+ const root=$("module-content");
+ const org=selectedOrg;
+ const current=()=>selectedOrg?.id===org.id&&activeModule==="polls"&&$("module-dialog").open;
+ root.replaceChildren();
+ const canCreate=canManageOrg(org);
+ const canActivateAttendance=canOperate("schedule","update");
+ const [polls,schedules]=await Promise.all([
+  loadPagedRows(()=>supabase.from("organization_polls").select("id,question,kind,choices,deadline,closed")
+   .eq("organization_id",org.id).order("created_at",{ascending:false}).order("id")),
+  loadPagedRows(()=>{
+   const query=supabase.from("organization_schedules")
+    .select("id,title,event_date,attendance_survey_enabled,attendance_survey_deadline").eq("organization_id",org.id);
+   return (canActivateAttendance?query:query.eq("attendance_survey_enabled",true)).order("event_date",{ascending:false}).order("id");
+  })
+ ]);
+ if(!current())return;
+ function appendForm(title,form){
+  const panel=el("details",null,"custom-record-card");
+  panel.append(el("summary",title),form);
+  root.append(panel);
+ }
+ function saveForm(form,save){
+  form.addEventListener("submit",async event=>{
+   event.preventDefault();
+   const button=form.querySelector('[type="submit"]');
+   if(button.disabled||!current())return;
+   setBusy(button,true,"저장 중…");
+   moduleMsg("");
+   try{
+    await save();
+    toast("저장했습니다.");
+    if(current())await renderPolls();
+   }catch(error){if(current())moduleMsg(error.message);}
+   finally{setBusy(button,false);}
+  });
+ }
+ if(canCreate){
+  const form=makeForm("poll-create-form","등록");
+  const question=makeField("질문","poll-question","text","","예: 송년회 식사 장소는 어디가 좋을까요?");
+  question.querySelector("input").maxLength=160;
+  const kind=makeSelect("응답 방식","poll-kind",[["choice","선택형 투표"],["text","주관식 설문"]],"choice");
+  const choices=makeTextArea("선택지 (한 줄에 하나)","poll-choices","","예: 한식\n중식");
+  const deadline=makeField("응답 마감일","poll-deadline","date",scheduleSurveyKoreaDate());
+  const kindInput=kind.querySelector("select");
+  kindInput.addEventListener("change",()=>{choices.hidden=kindInput.value==="text";});
+  form.prepend(question,kind,choices,deadline);
+  saveForm(form,async()=>{
+   const title=question.querySelector("input").value.trim();
+   const date=deadline.querySelector("input").value;
+   const type=kindInput.value;
+   const options=type==="choice"?choices.querySelector("textarea").value.split(/\r?\n/).map(line=>line.trim()).filter(Boolean):[];
+   if(!title||title.length>160)throw new Error("질문을 1~160자로 입력해 주세요.");
+   if(!date||date<scheduleSurveyKoreaDate())throw new Error("오늘 이후의 응답 마감일을 선택해 주세요.");
+   if(type==="choice"&&(options.length<2||options.length>10||new Set(options).size!==options.length||options.some(item=>item.length>100))){
+    throw new Error("서로 다른 선택지를 2~10개 입력해 주세요. 선택지는 100자까지 입력할 수 있습니다.");
+   }
+   const result=await supabase.from("organization_polls").insert({
+    organization_id:org.id,question:title,kind:type,choices:options,deadline:date,created_by:currentUserId
+   });
+   if(result.error)throw result.error;
+  });
+  appendForm("새 투표·설문 만들기",form);
+ }
+ const available=schedules.filter(item=>!item.attendance_survey_enabled&&item.event_date>=scheduleSurveyKoreaDate());
+ if(canActivateAttendance&&available.length){
+  const form=makeForm("poll-attendance-form","참석 조사 시작");
+  const event=makeSelect("조사할 일정","poll-attendance-event",
+   [["","일정을 선택하세요"],...available.map(item=>[item.id,item.event_date+" · "+item.title])],"");
+  const deadline=makeField("응답 마감일 (선택)","poll-attendance-deadline","date","");
+  form.prepend(event,deadline);
+  saveForm(form,async()=>{
+   const item=available.find(row=>row.id===event.querySelector("select").value);
+   if(!item)throw new Error("조사할 일정을 선택해 주세요.");
+   const date=deadline.querySelector("input").value||null;
+   if(date&&(date<scheduleSurveyKoreaDate()||date>item.event_date))throw new Error("마감일은 오늘부터 행사일 사이로 정해 주세요.");
+   const result=await supabase.from("organization_schedules")
+    .update({attendance_survey_enabled:true,attendance_survey_deadline:date})
+    .eq("organization_id",org.id).eq("id",item.id).eq("attendance_survey_enabled",false).select("id").single();
+   if(result.error)throw result.error;
+  });
+  appendForm("기존 일정에 참석 조사 만들기",form);
+ }
+ const attendance=schedules.filter(item=>item.attendance_survey_enabled);
+ function section(title,items,card){
+  const group=el("section");
+  group.append(el("h3",title));
+  for(const item of items)group.append(card(item));
+  if(!items.length)group.append(el("p","등록된 항목이 없습니다.","muted"));
+  root.append(group);
+ }
+ section("행사 참석 조사",attendance,item=>{
+  const card=el("article",null,"notice-card");
+  const deadline=item.attendance_survey_deadline||item.event_date;
+  card.append(el("strong",item.title),el("p","행사 "+item.event_date+" · 마감 "+deadline,"muted"),
+   act(deadline<scheduleSurveyKoreaDate()?"마감된 조사 보기":"참석 조사 열기","button-ghost",()=>openScheduleSurvey(item,root,org)));
+  return card;
+ });
+ section("투표·설문",polls,poll=>{
+  const card=el("article",null,"notice-card");
+  const closed=poll.closed||poll.deadline<scheduleSurveyKoreaDate();
+  card.append(el("strong",poll.question),el("p",(poll.kind==="choice"?"선택형 투표":"주관식 설문")+" · 마감 "+poll.deadline,"muted"),
+   act(closed?"마감된 항목 보기":"응답하기","button-ghost",()=>openPoll(poll,root,org,canCreate)));
+  return card;
+ });
+}
+
+function openPoll(poll,root,org,canManage){
+ const {dialog,content}=attendanceDialog("투표·설문 응답","poll-response-dialog");
+ const userId=currentUserId;
+ const status=el("p",null,"message");
+ status.setAttribute("role","status");
+ const body=el("div");
+ content.append(el("h3",poll.question),el("p","응답 마감 "+poll.deadline+" (한국 시간)"),status,body);
+ root.append(dialog);
+ if(!openModuleDialog(dialog)){dialog.remove();return;}
+ const current=()=>dialog.open&&selectedOrg?.id===org.id&&currentUserId===userId;
+ const isClosed=()=>poll.closed||poll.deadline<scheduleSurveyKoreaDate();
+ async function load(){
+  const responses=await loadPagedRows(()=>{
+   const query=supabase.from("organization_poll_responses").select("user_id,choice_index,answer")
+    .eq("organization_id",org.id).eq("poll_id",poll.id);
+   return (canManage?query:query.eq("user_id",userId)).order("user_id");
+  });
+  if(!current())return;
+  body.replaceChildren();
+  const mine=responses.find(row=>row.user_id===userId);
+  body.append(el("p","내 응답 · "+(mine?(poll.kind==="choice"?poll.choices[mine.choice_index]:mine.answer):"미응답")));
+  if(canManage){
+   body.append(el("p","응답 "+responses.length+"명","attendance-summary"));
+   const list=el("ul");
+   if(poll.kind==="choice")poll.choices.forEach((choice,index)=>list.append(el("li",choice+" · "+responses.filter(row=>row.choice_index===index).length+"명")));
+   else for(const row of responses)list.append(el("li",row.answer));
+   body.append(list);
+  }
+  if(isClosed()){body.append(el("p","응답이 마감되었습니다.","muted"));return;}
+  const form=makeForm("poll-response-form","응답 저장");
+  const field=poll.kind==="choice"
+   ?makeSelect("선택지","poll-response-choice",[["","선택하세요"],...poll.choices.map((choice,i)=>[String(i),choice])],mine?String(mine.choice_index):"")
+   :makeTextArea("나의 의견","poll-response-answer",mine?.answer||"","");
+  form.prepend(field);
+  const input=field.querySelector("select,textarea");
+  if(poll.kind==="text")input.maxLength=500;
+  form.addEventListener("submit",async event=>{
+   event.preventDefault();
+   const button=form.querySelector('[type="submit"]');
+   if(button.disabled||!current()||isClosed())return;
+   const value=input.value.trim();
+   if(!value){status.textContent="응답을 입력해 주세요.";return;}
+   setBusy(button,true,"저장 중…");
+   try{
+    const result=await supabase.from("organization_poll_responses").upsert({
+     organization_id:org.id,poll_id:poll.id,user_id:userId,
+     choice_index:poll.kind==="choice"?Number(value):null,answer:poll.kind==="text"?value:null,
+     updated_at:new Date().toISOString()
+    },{onConflict:"organization_id,poll_id,user_id"});
+    if(result.error)throw result.error;
+    if(current()){status.textContent="응답을 저장했습니다.";await load();}
+   }catch(error){if(current())status.textContent=error.message;}
+   finally{setBusy(button,false);}
+  });
+  body.append(form);
+  if(canManage){
+   const close=act("응답 마감하기","button-ghost",async()=>{
+    if(!current()||!confirm("이 투표·설문의 응답을 마감할까요?"))return;
+    setBusy(close,true,"마감 중…");
+    try{
+     const result=await supabase.from("organization_polls").update({closed:true})
+      .eq("organization_id",org.id).eq("id",poll.id).select("id").single();
+     if(result.error)throw result.error;
+     poll.closed=true;
+     if(current()){status.textContent="응답을 마감했습니다.";await load();}
+    }catch(error){if(current())status.textContent=error.message;}
+    finally{setBusy(close,false);}
+   });
+   body.append(close);
+  }
+ }
+ status.textContent="응답을 불러오는 중…";
+ load().then(()=>{if(current())status.textContent="";}).catch(error=>{if(current())status.textContent=error.message;});
+}
+
 function scheduleDatePlan(start,repeat,end){
  if(!start)throw new Error("첫 일정 날짜를 입력해 주세요.");
  if(repeat==="once")return [start];
@@ -3388,7 +3572,7 @@ async function renderSchedules(editId){
  }
  const rows=items.map(p=>{const a=el("div",null,"module-actions");
  const title=el("div",p.title,"schedule-title");
- if(p.attendance_survey_enabled)title.append(act("참석 조사","button-primary",()=>openScheduleSurvey(p,root,organization)));
+ if(p.attendance_survey_enabled)title.append(el("small","참석 조사는 투표·설문에서 확인","muted"));
  if(canOperate("schedule","update") || canOperate("schedule","delete")){if(canOperate("schedule","update"))a.append(act("수정","button-ghost",()=>renderSchedules(p.id)));if(canOperate("schedule","delete"))a.append(act("삭제","button-danger",async()=>{if(!confirm("이 일정을 삭제할까요?"))return;const q=await supabase.from("organization_schedules").delete().eq("organization_id",selectedOrg.id).eq("id",p.id);if(q.error)moduleMsg(q.error.message);else{toast("일정이 삭제되었습니다.");renderSchedules();}}));}
  return[moduleDate(p.event_date),p.event_time||"-",title,p.location||"-",p.content||"",a];});
  const table=makeTable(["날짜","시간","일정","장소","내용","관리"],rows);table.querySelectorAll("tbody tr").forEach((tr,index)=>{if(items[index])tr.dataset.notificationTarget=items[index].id;});root.append(table);
