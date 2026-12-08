@@ -2348,11 +2348,11 @@ async function loadExcelLibrary(){
  catch{throw new Error("엑셀 기능을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.");}
 }
 
-function excelDownloadButton(label,download){
+function excelDownloadButton(label,download,onError=moduleMsg){
  const button=act(label,"button-ghost",async()=>{
   setBusy(button,true,"엑셀 만드는 중…");
   try{await download();}
-  catch(error){moduleMsg(error.message);}
+  catch(error){onError(error.message);}
   finally{setBusy(button,false);}
  });
  return button;
@@ -2534,9 +2534,29 @@ async function renderAttendance(){
   const request=reports.get(historyView);
   request.then(report=>{
    if(!dialog.open)return;
-   content.replaceChildren(el("p",historyView?"전체 행사":settings.period_start+" ~ "+settings.period_end,"muted"));
-   const items=mode==="history"?report.events:report[mode];
+   const scope=historyView?"전체 행사":settings.period_start+" ~ "+settings.period_end;
+   content.replaceChildren(el("p",scope,"muted"));
+   const items=historyView?report.events:report[mode];
    if(!items.length){content.append(el("p","조회할 출석 기록이 없습니다.","muted"));return;}
+   const downloadStatus=el("p",null,"message");
+   downloadStatus.setAttribute("role","status");
+   const exportButton=excelDownloadButton("엑셀 다운로드",()=>{
+    downloadStatus.textContent="";
+    const headers=historyView
+     ?["행사일","행사명","기록 상태","기록 인원","참석 인원","불참 인원","출석률(%)"]
+     :["순위","회원","참석 횟수","기록 횟수","출석률(%)"];
+    const rows=historyView
+     ?items.map(event=>[event.event_date,event.title,event.count?"저장됨":"미저장",event.count,event.present,event.count-event.present,event.count?Math.round(event.present/event.count*100):""])
+     :items.map(member=>[member.position,member.name,member.present,member.count,member.rate]);
+    const suffix=historyView?"전체":settings.period_start+"_"+settings.period_end;
+    return downloadExcel("모모_"+title.replaceAll(" ","_")+"_"+suffix+".xlsx",headers,rows,{
+     sheetName:title,
+     extraSheets:[{name:"조회 기준",rows:[["구분",title],["조회 범위",scope]]}]
+    });
+   },error=>{downloadStatus.textContent=error;});
+   const exportActions=el("div",null,"module-tools");
+   exportActions.append(exportButton);
+   content.append(exportActions,downloadStatus);
    const list=el("ul",null,"attendance-period-list");
    if(mode==="history"){
     for(const event of items){
