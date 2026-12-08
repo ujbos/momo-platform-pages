@@ -1682,6 +1682,33 @@ async function openModule(key){
  }catch(e){moduleMsg("불러오지 못했습니다: "+(e.message||"오류"));}
 }
 $("module-close").addEventListener("click",()=>$("module-dialog").close());
+
+function memberImportKey(name,phone){
+ return name.replace(/\s/g,"")+"|"+(phone||"").replace(/[\s.()-]/g,"");
+}
+function prepareMemberImport(rows,allPeople,organizationId){
+    const h=rows[0].map(x=>String(x).trim().toLowerCase());
+    const ix={name:csvHeaderIndex(h,["이름","성명","회원명","full_name","name"]),phone:csvHeaderIndex(h,["전화번호","연락처","휴대폰","phone"]),cohort:csvHeaderIndex(h,["졸업기수","졸업 기수","기수","graduation_cohort"]),grade:csvHeaderIndex(h,["회원등급","회원 등급","등급","member_grade"]),plan:csvHeaderIndex(h,["회비방식","회비 납부 방식","납부방식","payment_plan"])};
+    if(ix.name<0)throw new Error("이름 열을 찾을 수 없습니다. 첫 행에 '이름' 제목을 넣어 주세요.");
+    const seen=new Set(),existing=new Set((allPeople.data||[]).map(p=>memberImportKey(p.full_name,p.phone)));
+    const valid=[],errors=[];
+    rows.slice(1).forEach((r,i)=>{
+     const name=String(r[ix.name]||"").trim(),phone=ix.phone>=0?String(r[ix.phone]||"").trim():"";
+     if(!name){errors.push((i+2)+"행: 이름 없음");return;}
+     const key=memberImportKey(name,phone);
+     if(seen.has(key)||existing.has(key)){errors.push((i+2)+"행: 중복 회원 제외");return;}
+     const rawC=ix.cohort>=0?String(r[ix.cohort]||"").trim():"";
+     const cohort=rawC?Number(rawC.replace(/회$/,"")):null;
+     if(rawC&&(!Number.isInteger(cohort)||cohort<0)){errors.push((i+2)+"행: 졸업기수 숫자 오류");return;}
+     const rawPlan=ix.plan>=0?String(r[ix.plan]||"").trim().toLowerCase():"annual";
+     const plan=rawPlan==="월납"||rawPlan==="monthly"?"monthly":rawPlan==="회비 제외"||rawPlan==="제외"||rawPlan==="exempt"?"exempt":"annual";
+     const rawGrade=ix.grade>=0?String(r[ix.grade]||"").trim():"정회원";
+     const grade=["정회원","운영진","명예회원"].includes(rawGrade)?rawGrade:"정회원";
+     seen.add(key);
+     valid.push({organization_id:organizationId,full_name:name,phone:phone||null,graduation_cohort:cohort,member_grade:grade,payment_plan:plan,is_active:true});
+    });
+ return {valid,errors};
+}
 async function renderPeople(editId){
  const root=$("module-content");root.replaceChildren();const people=await peopleList();
  root.append(el("p","회원 명단은 이 모임에만 저장됩니다.","muted"));
@@ -1700,48 +1727,67 @@ async function renderPeople(editId){
  const tools=el("div",null,"module-tools");
  tools.append(act("회원 명단 엑셀용 CSV 다운로드","button-ghost",()=>downloadCsv("모모_회원명단.csv",["졸업기수","이름","전화번호","회원등급","회비방식"],people.map(p=>[p.graduation_cohort||"",p.full_name,p.phone||"",p.member_grade,p.payment_plan]))));
  if(canOperate("members","create")){
-  const fileInput=el("input");fileInput.type="file";fileInput.accept=".csv,text/csv";fileInput.className="hidden";fileInput.id="member-csv-file";
-  const pick=act("회원 CSV 일괄 등록","button-ghost",()=>fileInput.click());
-  const status=el("p","엑셀에서 CSV UTF-8 형식으로 저장한 파일을 선택하세요. 기존 회원과 이름·전화번호가 같은 행은 중복 등록하지 않습니다.","muted");
-  tools.append(pick,fileInput);root.append(status);
+  const fileInput=el("input");fileInput.type="file";fileInput.accept=".csv,text/csv";fileInput.hidden=true;
+  const pick=act("회원 CSV 선택","button-ghost",()=>fileInput.click());
+  const preview=el("section",null,"custom-record-card");
+  preview.hidden=true;
+  tools.append(
+   act("회원 등록 양식 받기","button-ghost",()=>downloadCsv("모모_회원등록양식.csv",["졸업기수","이름","전화번호","회원등급","회비방식"],[])),
+   pick,fileInput
+  );
+  root.append(tools,preview);
   fileInput.addEventListener("change",async()=>{
    const file=fileInput.files?.[0];if(!file)return;
+   const organizationId=selectedOrg.id;
+   preview.hidden=true;
+   preview.replaceChildren();
+   setBusy(pick,true,"파일 확인 중…");
    try{
     const rows=parseCsv((await readTextFile(file)).replace(/^\uFEFF/,""));
     if(rows.length<2)throw new Error("제목 행과 회원 데이터가 포함된 CSV 파일을 선택해 주세요.");
-    const h=rows[0].map(x=>String(x).trim().toLowerCase());
-    const ix={name:csvHeaderIndex(h,["이름","성명","회원명","full_name","name"]),phone:csvHeaderIndex(h,["전화번호","연락처","휴대폰","phone"]),cohort:csvHeaderIndex(h,["졸업기수","졸업 기수","기수","graduation_cohort"]),grade:csvHeaderIndex(h,["회원등급","회원 등급","등급","member_grade"]),plan:csvHeaderIndex(h,["회비방식","회비 납부 방식","납부방식","payment_plan"])};
-    if(ix.name<0)throw new Error("이름 열을 찾을 수 없습니다. 첫 행에 '이름' 제목을 넣어 주세요.");
-    const allPeople=await supabase.from("organization_people").select("full_name,phone").eq("organization_id",selectedOrg.id);if(allPeople.error)throw allPeople.error;const seen=new Set(),existing=new Set((allPeople.data||[]).map(p=>(p.full_name+"|"+(p.phone||"")).replace(/\s/g,"")));
-    const valid=[],errors=[];
-    rows.slice(1).forEach((r,i)=>{
-     const name=String(r[ix.name]||"").trim(),phone=ix.phone>=0?String(r[ix.phone]||"").trim():"";
-     if(!name){errors.push((i+2)+"행: 이름 없음");return;}
-     const key=(name+"|"+phone).replace(/\s/g,"");
-     if(seen.has(key)||existing.has(key)){errors.push((i+2)+"행: 중복 회원 제외");return;}
-     seen.add(key);
-     const rawC=ix.cohort>=0?String(r[ix.cohort]||"").trim():"";
-     const cohort=rawC?Number(rawC.replace(/회$/,"")):null;
-     if(rawC&&(!Number.isInteger(cohort)||cohort<0)){errors.push((i+2)+"행: 졸업기수 숫자 오류");return;}
-     const rawPlan=ix.plan>=0?String(r[ix.plan]||"").trim().toLowerCase():"annual";
-     const plan=rawPlan==="월납"||rawPlan==="monthly"?"monthly":rawPlan==="회비 제외"||rawPlan==="제외"||rawPlan==="exempt"?"exempt":"annual";
-     const rawGrade=ix.grade>=0?String(r[ix.grade]||"").trim():"정회원";
-     const grade=["정회원","운영진","명예회원"].includes(rawGrade)?rawGrade:"정회원";
-     valid.push({organization_id:selectedOrg.id,full_name:name,phone:phone||null,graduation_cohort:cohort,member_grade:grade,payment_plan:plan,is_active:true});
-    });
-    if(!valid.length)throw new Error("등록 가능한 회원이 없습니다. "+errors.slice(0,4).join(" / "));
+    const allPeople=await supabase.from("organization_people").select("full_name,phone").eq("organization_id",organizationId);
+    if(allPeople.error)throw allPeople.error;
+    const {valid,errors}=prepareMemberImport(rows,allPeople,organizationId);
     if(valid.length>500)throw new Error("한 번에 최대 500명까지 등록할 수 있습니다. 파일을 나누어 다시 선택해 주세요.");
-    const messageText="등록 가능 "+valid.length+"명 · 제외 "+errors.length+"명"+(errors.length?"\n"+errors.slice(0,8).join("\n"):"");
-    if(!confirm(messageText+"\n회원 정보를 등록할까요?"))return;
-    setBusy(pick,true,"등록 중…");
-    const q=await supabase.from("organization_people").insert(valid);if(q.error)throw q.error;
-    toast(valid.length+"명 회원 등록 완료");await renderPeople();
+    preview.append(el("h3","회원 등록 미리보기"),el("p","등록 가능 "+valid.length+"명 · 제외 "+errors.length+"명"));
+    if(valid.length){
+     const names=el("ol");
+     for(const person of valid.slice(0,20))names.append(el("li",person.full_name));
+     preview.append(names);
+     if(valid.length>20)preview.append(el("p","처음 20명의 이름을 표시했습니다.","muted"));
+    }
+    if(errors.length){
+     const excluded=el("details");
+     const reasons=el("ul");
+     for(const error of errors)reasons.append(el("li",error));
+     excluded.append(el("summary","제외 사유 보기"),reasons);
+     preview.append(excluded);
+    }
+    const cancel=act("취소","button-ghost",()=>{preview.hidden=true;preview.replaceChildren();});
+    const save=act(valid.length+"명 등록","button-primary",async()=>{
+     if(selectedOrg?.id!==organizationId)return;
+     setBusy(save,true,"등록 중…");
+     pick.disabled=true;
+     cancel.disabled=true;
+     try{
+      const q=await supabase.from("organization_people").insert(valid);
+      if(q.error)throw q.error;
+      toast(valid.length+"명 회원 등록 완료");
+      await renderPeople();
+     }catch(err){moduleMsg("회원 등록 실패: "+err.message);}
+     finally{setBusy(save,false);pick.disabled=false;cancel.disabled=false;}
+    });
+    const actions=el("div",null,"module-tools");
+    actions.append(cancel);
+    if(valid.length)actions.append(save);
+    preview.append(actions);
+    preview.hidden=false;
    }catch(err){moduleMsg("회원 가져오기 실패: "+err.message);}
    finally{setBusy(pick,false);fileInput.value="";}
   });
- }
+ }else root.append(tools);
 
- root.append(tools,host);
+ root.append(host);
  const paint=()=>{const term=search.value.toLowerCase();const rows=people.filter(p=>(p.full_name+" "+(p.phone||"")).toLowerCase().includes(term)).map(p=>{const actions=el("div",null,"module-actions");if(canOperate("members","update")){actions.append(act("수정","button-ghost",()=>renderPeople(p.id)));actions.append(act("비활성","button-danger",async()=>{if(!confirm(p.full_name+" 회원을 비활성화할까요?"))return;const r=await supabase.from("organization_people").update({is_active:false,updated_at:new Date().toISOString()}).eq("organization_id",selectedOrg.id).eq("id",p.id);if(r.error)moduleMsg(r.error.message);else{toast("회원이 비활성화되었습니다.");renderPeople();}}));}return[p.graduation_cohort?p.graduation_cohort+"회":"-",p.full_name,p.phone||"-",p.member_grade,p.payment_plan==="annual"?"연납":p.payment_plan==="monthly"?"월납":"제외",actions];});host.replaceChildren(makeTable(["기수","이름","전화번호","회원등급","회비","관리"],rows));};
  search.addEventListener("input",paint);paint();
 }
