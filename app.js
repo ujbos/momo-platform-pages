@@ -1444,6 +1444,36 @@ function localToday(){
 function parseTournamentEntryNames(value){
  return value.split(/[\r\n,，、;；\u2028\u2029]+/).map(name=>name.trim()).filter(Boolean);
 }
+function buildKnockoutMatches(entries,organizationId,tournamentId,makeId=()=>crypto.randomUUID()){
+ const size=2**Math.ceil(Math.log2(entries.length));
+ const firstRoundCount=size/2;
+ const byeCount=size-entries.length;
+ const rounds=[];
+ let entryIndex=0;
+ for(let count=firstRoundCount;count>=1;count/=2){
+  const roundNumber=rounds.length+1;
+  const round=Array.from({length:count},(_,index)=>{
+   const entryA=roundNumber===1?entries[entryIndex++].id:null;
+   const entryB=roundNumber===1 && index>=byeCount?entries[entryIndex++].id:null;
+   const byeWinner=entryA && !entryB?entryA:null;
+   return {
+    id:makeId(),organization_id:organizationId,tournament_id:tournamentId,
+    round_number:roundNumber,match_number:index+1,entry_a_id:entryA,entry_b_id:entryB,
+    winner_entry_id:byeWinner,status:byeWinner?"completed":"scheduled",score:byeWinner?"부전승":""
+   };
+  });
+  const previous=rounds.at(-1)||[];
+  previous.forEach((match,index)=>{
+   const next=round[Math.floor(index/2)];
+   const slot=index%2===0?"a":"b";
+   match.next_match_id=next.id;
+   match.next_slot=slot;
+   if(match.winner_entry_id)next["entry_"+slot+"_id"]=match.winner_entry_id;
+  });
+  rounds.push(round);
+ }
+ return rounds.flat();
+}
 async function renderTournament(){
  const root=$("module-content");root.replaceChildren();
  const canCreateTournament=canOperate("tournament","create");
@@ -1479,32 +1509,18 @@ async function renderTournament(){
     const payload={organization_id:selectedOrg.id,title:$("t-title").value.trim(),sport:$("t-sport").value.trim(),match_format:$("t-format").value,competition_type:$("t-type").value,event_date:$("t-date").value||null,created_by:currentUserId};
     if(payload.title.length<2||payload.sport.length<2)throw new Error("대회 이름과 종목을 입력해 주세요.");
     const tr=await supabase.from("sports_tournaments").insert(payload).select("id").single();if(tr.error)throw tr.error;
-    const entries=await supabase.from("sports_tournament_entries").insert(entryNames.map((entry_name,i)=>({organization_id:selectedOrg.id,tournament_id:tr.data.id,entry_name,seed_number:i+1}))).select("id,entry_name");
+    const entries=await supabase.from("sports_tournament_entries").insert(entryNames.map((entry_name,i)=>({organization_id:selectedOrg.id,tournament_id:tr.data.id,entry_name,seed_number:i+1}))).select("id,seed_number");
     if(entries.error)throw entries.error;
-    const rows=entries.data;let matches=[];
+    const rows=entries.data.sort((a,b)=>a.seed_number-b.seed_number);
+    let matches;
     if(payload.competition_type==="round_robin"){
-     for(let i=0;i<rows.length;i++)for(let j=i+1;j<rows.length;j++)matches.push({organization_id:selectedOrg.id,tournament_id:tr.data.id,round_number:1,match_number:matches.length+1,entry_a_id:rows[i].id,entry_b_id:rows[j].id});
+     matches=[];
+     for(let i=0;i<rows.length;i++)for(let j=i+1;j<rows.length;j++)matches.push({organization_id:payload.organization_id,tournament_id:tr.data.id,round_number:1,match_number:matches.length+1,entry_a_id:rows[i].id,entry_b_id:rows[j].id});
     }else{
-     let size=1;while(size<rows.length)size*=2;
-     const first=[];for(let i=0;i<size;i+=2)first.push({a:rows[i]?.id||null,b:rows[i+1]?.id||null});
-     let previous=[];
-     for(let r=0;r<Math.log2(size);r++){
-      const count=size/Math.pow(2,r+1),batch=[];
-      for(let n=0;n<count;n++)batch.push({organization_id:selectedOrg.id,tournament_id:tr.data.id,round_number:r+1,match_number:n+1,entry_a_id:r===0?first[n].a:null,entry_b_id:r===0?first[n].b:null});
-      const saved=await supabase.from("sports_tournament_matches").insert(batch).select("id,round_number,match_number,entry_a_id,entry_b_id");
-      if(saved.error)throw saved.error;
-      if(previous.length){
-       for(let n=0;n<previous.length;n++){
-        const next=saved.data[Math.floor(n/2)],slot=n%2===0?"entry_a_id":"entry_b_id";
-        const upd=await supabase.from("sports_tournament_matches").update({next_match_id:next.id,next_slot:n%2===0?"a":"b"}).eq("id",previous[n].id).eq("organization_id",selectedOrg.id);
-        if(upd.error)throw upd.error;
-       }
-      }
-      previous=saved.data;
-     }
-     matches=null;
+     matches=buildKnockoutMatches(rows,payload.organization_id,tr.data.id);
     }
-    if(matches?.length){const saved=await supabase.from("sports_tournament_matches").insert(matches);if(saved.error)throw saved.error;}
+    const saved=await supabase.from("sports_tournament_matches").insert(matches);
+    if(saved.error)throw saved.error;
     await renderTournament();toast("대진표를 생성했습니다.");
    }catch(err){moduleMsg(err.message||"대진표를 만들지 못했습니다.");}finally{setBusy(btn,false);}
   });
@@ -1528,9 +1544,11 @@ async function renderTournament(){
    ["라운드","경기","대진","결과","승자"].forEach(x=>tr.append(el("th",x)));thead.append(tr);table.append(thead);
    const body=el("tbody");
    for(const m of matches.data){
-    const row=el("tr");row.append(el("td",m.round_number+"R"),el("td",String(m.match_number)),el("td",(names.get(m.entry_a_id)||"대기")+" vs "+(names.get(m.entry_b_id)||"대기")),el("td",m.score||"-"));
+    const isBye=m.status==="completed" && m.winner_entry_id && (!m.entry_a_id || !m.entry_b_id);
+    const emptySlot=isBye?"부전승":"대기";
+    const row=el("tr");row.append(el("td",m.round_number+"R"),el("td",String(m.match_number)),el("td",(names.get(m.entry_a_id)||emptySlot)+" vs "+(names.get(m.entry_b_id)||emptySlot)),el("td",m.score||"-"));
     const cell=el("td");
-    if(canUpdateTournament){
+    if(canUpdateTournament && m.entry_a_id && m.entry_b_id){
      const select=el("select");select.append(new Option("승자 선택",""),new Option(names.get(m.entry_a_id)||"선수 A",m.entry_a_id||""),new Option(names.get(m.entry_b_id)||"선수 B",m.entry_b_id||""));
      select.value=m.winner_entry_id||"";
      const save=act("결과 저장","button-ghost",async()=>{
@@ -1546,7 +1564,7 @@ async function renderTournament(){
       await renderTournament();toast("경기 결과를 저장했습니다.");
      });
      cell.append(select,save);
-    }else cell.textContent=m.winner_entry_id?names.get(m.winner_entry_id):"경기 전";
+    }else cell.textContent=m.winner_entry_id?names.get(m.winner_entry_id):m.entry_a_id&&m.entry_b_id?"경기 전":"대진 확정 대기";
     row.append(cell);body.append(row);
    }
    table.append(body);wrap.append(table);section.append(wrap);
