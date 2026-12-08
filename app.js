@@ -1441,8 +1441,43 @@ function localToday(){
    .map(part=>String(part).padStart(2,"0")).join("-");
 }
 
-function parseTournamentEntryNames(value){
- return value.split(/[\r\n,，、;；\u2028\u2029]+/).map(name=>name.trim()).filter(Boolean);
+function makeTournamentEntryFields(){
+ const countField=makeField("참가 인원·팀 수","t-entry-count","number","2","2~128");
+ const countInput=countField.querySelector("input");
+ countInput.min="2";
+ countInput.max="128";
+ countInput.step="1";
+ countInput.required=true;
+ countInput.inputMode="numeric";
+ const namesField=el("div",null,"tournament-entry-fields");
+ const heading=el("strong","참가자·팀 이름");
+ const inputs=[];
+ const updateFields=()=>{
+  const count=countInput.valueAsNumber;
+  if(!Number.isInteger(count) || count<2 || count>128)return;
+  while(inputs.length<count){
+   const number=inputs.length+1;
+   const field=makeField(number+"번 참가자·팀","t-entry-"+number,"text","","이름 입력");
+   const input=field.querySelector("input");
+   input.required=true;
+   inputs.push({field,input});
+  }
+  namesField.replaceChildren(heading,...inputs.slice(0,count).map(({field})=>field));
+ };
+ countInput.addEventListener("input",updateFields);
+ updateFields();
+ return {
+  countField,namesField,
+  readNames(){
+   const count=countInput.valueAsNumber;
+   if(!Number.isInteger(count) || count<2 || count>128)throw new Error("참가 인원 또는 팀 수를 2~128 사이로 입력해 주세요.");
+   const names=inputs.slice(0,count).map(({input})=>input.value.trim());
+   const empty=names.findIndex(name=>!name);
+   if(empty!==-1)throw new Error((empty+1)+"번 참가자·팀 이름을 입력해 주세요.");
+   if(names.some(name=>[...name].length>120))throw new Error("참가자·팀 이름은 120자 이하로 입력해 주세요.");
+   return names;
+  }
+ };
 }
 function buildKnockoutMatches(entries,organizationId,tournamentId,makeId=()=>crypto.randomUUID()){
  const size=2**Math.ceil(Math.log2(entries.length));
@@ -1480,32 +1515,20 @@ async function renderTournament(){
  const canUpdateTournament=canOperate("tournament","update");
  if(canCreateTournament){
   const form=makeForm("tournament-create-form","대회 만들기");
-  const names=el("textarea");names.id="t-entries";names.rows=5;names.placeholder="예: 청룡팀, 백호팀";names.required=true;
-  const label=el("label","참가자·팀 명단");label.append(names);
-  const entryHint=el("small","줄바꿈이나 쉼표로 이름을 구분해 주세요. 현재 0개 · 최소 2개");
-  entryHint.id="t-entry-hint";
-  entryHint.setAttribute("aria-live","polite");
-  names.setAttribute("aria-describedby",entryHint.id);
-  names.addEventListener("input",()=>{
-   const count=parseTournamentEntryNames(names.value).length;
-   entryHint.textContent="줄바꿈이나 쉼표로 이름을 구분해 주세요. 현재 "+count+"개 · 최소 2개";
-  });
+  const entrants=makeTournamentEntryFields();
   form.prepend(
    makeField("대회 이름","t-title","text","","예: 봄맞이 배드민턴 대회"),
    makeField("종목","t-sport","text","","테니스, 배드민턴, 탁구 등"),
    makeSelect("경기 유형","t-format",[["singles","개인전"],["doubles","복식"],["team","단체전"]],"singles"),
    makeSelect("경기 방식","t-type",[["knockout","토너먼트"],["round_robin","풀리그"]],"knockout"),
    makeField("경기 날짜 (선택)","t-date","date","",""),
-   label,
-   entryHint
+   entrants.countField,
+   entrants.namesField
   );
   form.addEventListener("submit",async e=>{
    e.preventDefault();const btn=form.querySelector('[type="submit"]');setBusy(btn,true,"대진표 생성 중…");
    try{
-    const entryNames=parseTournamentEntryNames(names.value);
-    if(entryNames.length<2)throw new Error("참가자 또는 팀을 2개 이상 입력해 주세요. 예: 청룡팀, 백호팀");
-    if(entryNames.some(name=>[...name].length>120))throw new Error("참가자 또는 팀 이름은 120자 이하로 입력해 주세요.");
-    if(entryNames.length>128)throw new Error("한 대회에는 최대 128팀까지 등록할 수 있습니다.");
+    const entryNames=entrants.readNames();
     const payload={organization_id:selectedOrg.id,title:$("t-title").value.trim(),sport:$("t-sport").value.trim(),match_format:$("t-format").value,competition_type:$("t-type").value,event_date:$("t-date").value||null,created_by:currentUserId};
     if(payload.title.length<2||payload.sport.length<2)throw new Error("대회 이름과 종목을 입력해 주세요.");
     const tr=await supabase.from("sports_tournaments").insert(payload).select("id").single();if(tr.error)throw tr.error;
