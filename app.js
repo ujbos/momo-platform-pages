@@ -18,7 +18,7 @@ if (inviteQueryToken && /^[a-f0-9]{64}$/i.test(inviteQueryToken)) {
   history.replaceState({}, document.title, location.pathname + location.hash);
 }
 
-const { moduleRegistry, moduleInfo, moduleCategories } = await import("./modules/registry.mjs?v=20261209-golf");
+const { moduleRegistry, moduleInfo, moduleCategories } = await import("./modules/registry.mjs?v=20261209-running");
 const { modulePermissionCatalog, modulePermissionActions } = await import("./modules/permissions.mjs");
 const organizationTemplates = {
  sports:{base:["members","schedule","attendance","notices"],extra:["dues","finance","photos","resources","meals","tournament"]},
@@ -1725,6 +1725,7 @@ async function openModule(key){
   else if(key==="meals")await renderMeals();
   else if(key==="tournament")await renderTournament();
   else if(key==="golf")await renderGolfRounds();
+  else if(key==="running")await renderRunningLogs();
   else if(key==="offerings")await renderOfferings();
   else $("module-content").append(el("p","준비 중인 기능입니다.","muted"));
  }catch(e){moduleMsg("불러오지 못했습니다: "+(e.message||"오류"));}
@@ -3285,6 +3286,121 @@ function openScheduleSurvey(schedule,root,organization){
  load().then(()=>{if(isCurrent())status.textContent="";}).catch(()=>{
   if(isCurrent())status.textContent="응답을 불러오지 못했습니다. 조사 창을 다시 열어 주세요.";
  });
+}
+
+function runningDistance(meters){
+ return new Intl.NumberFormat("ko-KR",{maximumFractionDigits:2}).format(meters/1000)+"km";
+}
+function runningDuration(seconds){
+ return (Math.floor(seconds/60))+"분 "+(seconds%60)+"초";
+}
+function runningPace(meters,seconds){
+ const pace=Math.round(seconds*1000/meters);
+ return runningDuration(pace)+"/km";
+}
+
+async function renderRunningLogs(month=localToday().slice(0,7)){
+ const root=$("module-content");
+ const org=selectedOrg;
+ const userId=currentUserId;
+ const current=()=>selectedOrg?.id===org.id&&currentUserId===userId&&activeModule==="running"&&$("module-dialog").open;
+ root.replaceChildren(el("p","러닝 기록을 불러오는 중…","muted"));
+ const start=month+"-01";
+ const [year,number]=month.split("-").map(Number);
+ const end=new Date(Date.UTC(year,number,1)).toISOString().slice(0,10);
+ const [rows,total]=await Promise.all([
+  loadPagedRows(()=>supabase.from("organization_running_logs").select("id,run_date,distance_m,duration_s")
+   .eq("organization_id",org.id).eq("user_id",userId).gte("run_date",start).lt("run_date",end)
+   .order("run_date",{ascending:false}).order("id")),
+  supabase.rpc("running_month_total",{p_org:org.id,p_month:start}).single()
+ ]);
+ if(!current())return;
+ const monthField=makeField("조회 월","running-month","month",month);
+ const input=monthField.querySelector("input");
+ input.addEventListener("change",()=>{if(/^\d{4}-\d{2}$/.test(input.value))renderRunningLogs(input.value).catch(error=>moduleMsg(error.message));});
+ root.replaceChildren(monthField);
+ const personalDistance=rows.reduce((sum,row)=>sum+row.distance_m,0);
+ const personalTime=rows.reduce((sum,row)=>sum+row.duration_s,0);
+ root.append(el("p","내 기록 "+rows.length+"회 · "+runningDistance(personalDistance)+(personalDistance?" · 평균 "+runningPace(personalDistance,personalTime):""),"attendance-summary"));
+ root.append(el("p",total.error?"모임 합계를 불러오지 못했습니다.":
+  "모임 전체 "+total.data.runs+"회 · "+runningDistance(total.data.distance_m),"attendance-summary"));
+ function editRun(run=null){
+  const {dialog,content}=attendanceDialog(run?"러닝 기록 수정":"러닝 기록 추가","running-edit-dialog");
+  const form=makeForm("running-edit-form","기록 저장");
+  const date=makeField("날짜","running-date","date",run?.run_date||localToday());
+  const distance=makeField("거리 (km)","running-distance","number",run?run.distance_m/1000:"","예: 5.25");
+  const minutes=makeField("시간 (분)","running-minutes","number",run?Math.floor(run.duration_s/60):"","");
+  const seconds=makeField("나머지 시간 (초)","running-seconds","number",run?run.duration_s%60:0,"");
+  const value=field=>field.querySelector("input");
+  value(date).max=localToday();
+  value(distance).min="0.01";
+  value(distance).max="500";
+  value(distance).step="0.01";
+  value(distance).inputMode="decimal";
+  value(minutes).max="2880";
+  value(seconds).max="59";
+  const status=el("p",null,"message");
+  status.setAttribute("role","status");
+  form.prepend(date,distance,minutes,seconds,status);
+  content.append(form);
+  root.append(dialog);
+  if(!openModuleDialog(dialog)){dialog.remove();return;}
+  const id=run?.id||crypto.randomUUID();
+  form.addEventListener("submit",async event=>{
+   event.preventDefault();
+   const button=form.querySelector('[type="submit"]');
+   if(button.disabled||!current()||!dialog.open)return;
+   const runDate=value(date).value;
+   const km=Number(value(distance).value);
+   const elapsed=Number(value(minutes).value)*60+Number(value(seconds).value);
+   if(!runDate||runDate>localToday()||!Number.isFinite(km)||km<0.01||km>500||
+      !Number.isInteger(elapsed)||elapsed<1||elapsed>172800){
+    status.textContent="날짜, 거리, 운동 시간을 확인해 주세요.";
+    return;
+   }
+   setBusy(button,true,"저장 중…");
+   try{
+    const values={run_date:runDate,distance_m:Math.round(km*1000),duration_s:elapsed};
+    const table=supabase.from("organization_running_logs");
+    const query=run?table.update(values).eq("id",id).eq("organization_id",org.id).eq("user_id",userId):
+     table.insert({...values,id,organization_id:org.id,user_id:userId});
+    const result=await query.select("id").maybeSingle();
+    if(!run&&result.error?.code==="23505"){
+     const retry=await supabase.from("organization_running_logs").select("id").eq("id",id)
+      .eq("organization_id",org.id).eq("user_id",userId).eq("run_date",runDate)
+      .eq("distance_m",values.distance_m).eq("duration_s",elapsed).maybeSingle();
+     if(retry.error||!retry.data)throw new Error("이전에 저장한 기록을 확인해 주세요.");
+    }else if(result.error)throw result.error;
+    else if(!result.data)throw new Error("저장할 기록을 찾을 수 없습니다.");
+    toast("러닝 기록을 저장했습니다.");
+    if(current()&&dialog.open){
+     dialog.addEventListener("close",()=>{if(current())renderRunningLogs(runDate.slice(0,7)).catch(error=>moduleMsg(error.message));},{once:true});
+     closeModuleDialog(dialog);
+    }
+   }catch(error){if(dialog.open)status.textContent=error.message;}
+   finally{setBusy(button,false);}
+  });
+ }
+ root.append(act("＋ 러닝 기록 추가","button-primary",()=>editRun()));
+ for(const run of rows){
+  const card=el("article",null,"notice-card");
+  card.append(el("strong",run.run_date),el("p",runningDistance(run.distance_m)+" · "+runningDuration(run.duration_s)+" · "+runningPace(run.distance_m,run.duration_s)));
+  const actions=el("div",null,"module-tools");
+  const remove=act("삭제","button-danger",async()=>{
+   if(!current()||remove.disabled||!confirm("이 러닝 기록을 삭제할까요?"))return;
+   setBusy(remove,true,"삭제 중…");
+   try{
+    const result=await supabase.from("organization_running_logs").delete().eq("id",run.id).eq("organization_id",org.id).eq("user_id",userId);
+    if(result.error)throw result.error;
+    if(current())await renderRunningLogs(month);
+   }catch(error){if(current())moduleMsg(error.message);}
+   finally{setBusy(remove,false);}
+  });
+  actions.append(act("수정","button-ghost",()=>editRun(run)),remove);
+  card.append(actions);
+  root.append(card);
+ }
+ if(!rows.length)root.append(el("p","이 달에 등록한 러닝 기록이 없습니다.","muted"));
 }
 
 function golfStandings(groups){
