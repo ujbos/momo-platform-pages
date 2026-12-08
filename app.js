@@ -18,7 +18,7 @@ if (inviteQueryToken && /^[a-f0-9]{64}$/i.test(inviteQueryToken)) {
   history.replaceState({}, document.title, location.pathname + location.hash);
 }
 
-const { moduleRegistry, moduleInfo, moduleCategories } = await import("./modules/registry.mjs?v=20261208-tasks");
+const { moduleRegistry, moduleInfo, moduleCategories } = await import("./modules/registry.mjs?v=20261208-event-expenses");
 const { modulePermissionCatalog, modulePermissionActions } = await import("./modules/permissions.mjs");
 const organizationTemplates = {
  sports:{base:["members","schedule","attendance","notices"],extra:["dues","finance","photos","resources","meals","tournament"]},
@@ -1714,6 +1714,7 @@ async function openModule(key){
   if(key==="members")await renderPeople();
   else if(key==="dues")await renderDues();
   else if(key==="finance")await renderFinance();
+  else if(key==="event_expenses")await renderEventExpenses();
   else if(key==="attendance")await renderAttendance();
   else if(key==="schedule")await renderSchedules();
   else if(key==="polls")await renderPolls();
@@ -3283,6 +3284,189 @@ function openScheduleSurvey(schedule,root,organization){
  load().then(()=>{if(isCurrent())status.textContent="";}).catch(()=>{
   if(isCurrent())status.textContent="응답을 불러오지 못했습니다. 조사 창을 다시 열어 주세요.";
  });
+}
+
+function eventExpensePreview(total,count){
+ if(!Number.isInteger(total)||total<1||total>1000000000)return "총비용을 1원부터 10억원 사이로 입력해 주세요.";
+ if(!count)return "분담할 참가자를 선택해 주세요.";
+ if(count>500)return "참가자는 최대 500명까지 선택할 수 있습니다.";
+ if(total<count)return "총비용은 참가자 수 이상이어야 합니다.";
+ const base=Math.floor(total/count);
+ const extra=total%count;
+ return extra
+  ?count+"명 · 앞 "+extra+"명 "+money(base+1)+", 나머지 "+(count-extra)+"명 "+money(base)
+  :count+"명 · 1인당 "+money(base);
+}
+
+async function renderEventExpenses(openId=null){
+ const root=$("module-content");
+ const org=selectedOrg;
+ const userId=currentUserId;
+ const admin=canManageOrg(org);
+ const current=()=>selectedOrg?.id===org.id&&activeModule==="event_expenses"&&$("module-dialog").open;
+ root.replaceChildren(el("p","정산 내역을 불러오는 중…","muted"));
+ const [expenses,shares,memberResult]=await Promise.all([
+  loadPagedRows(()=>supabase.from("organization_event_expenses").select("id,title,event_date,total_amount")
+   .eq("organization_id",org.id).order("event_date",{ascending:false}).order("id")),
+  loadPagedRows(()=>{
+   const q=supabase.from("organization_event_expense_shares").select("expense_id,user_id,amount,paid,paid_at,participant_order")
+    .eq("organization_id",org.id);
+   return (admin?q:q.eq("user_id",userId)).order("expense_id").order("participant_order");
+  }),
+  admin?callMemberManager("list").catch(()=>null):null
+ ]);
+ if(!current())return;
+ root.replaceChildren();
+ const names=new Map((memberResult?.members||[]).map(member=>[member.user_id,member.full_name||member.email||"모임 회원"]));
+ const sharesByExpense=new Map();
+ for(const share of shares){
+  if(!sharesByExpense.has(share.expense_id))sharesByExpense.set(share.expense_id,[]);
+  sharesByExpense.get(share.expense_id).push(share);
+ }
+
+ if(admin){
+  const editor=el("details",null,"custom-record-card");
+  editor.append(el("summary","새 행사비 정산 등록"));
+  root.append(editor);
+  const members=(memberResult?.members||[]).filter(member=>member.status==="active")
+   .sort((a,b)=>names.get(a.user_id).localeCompare(names.get(b.user_id),"ko")||a.user_id.localeCompare(b.user_id));
+  if(!members.length){
+   editor.append(el("p",memberResult?"모모에 가입한 활성 회원이 있어야 정산을 등록할 수 있습니다.":"회원 목록을 불러오지 못했습니다. 행사비 정산을 다시 열어 주세요.","muted"));
+  }else{
+   const form=makeForm("event-expense-form","정산 등록");
+   const title=makeField("행사명","expense-title","text","","예: 송년회 식사비");
+   const date=makeField("행사 날짜","expense-date","date",localToday());
+   const total=makeMoneyField("총비용 (원)","expense-amount","");
+   const amountInput=total.querySelector("input");
+   title.querySelector("input").maxLength=120;
+   amountInput.min="1";
+   amountInput.max="1000000000";
+   const picker=el("fieldset",null,"event-expense-participants");
+   picker.append(el("legend","참가자"));
+   const search=el("input");
+   search.type="search";
+   search.placeholder="회원 이름 검색";
+   search.setAttribute("aria-label","참가자 이름 검색");
+   const list=el("div",null,"event-expense-member-list");
+   const preview=el("p",null,"attendance-summary");
+   preview.setAttribute("role","status");
+   const status=el("p",null,"message");
+   status.setAttribute("role","status");
+   const selected=new Set();
+   const requestId=crypto.randomUUID();
+   const refreshPreview=()=>{preview.textContent=eventExpensePreview(Number(amountInput.value),selected.size);};
+   for(const preset of total.querySelectorAll(".money-preset"))preset.addEventListener("click",refreshPreview);
+   const entries=members.map(member=>{
+    const name=names.get(member.user_id);
+    const label=el("label");
+    const box=el("input");
+    box.type="checkbox";
+    box.addEventListener("change",()=>{
+     if(box.checked)selected.add(member.user_id);
+     else selected.delete(member.user_id);
+     refreshPreview();
+    });
+    label.append(box,el("span",name));
+    list.append(label);
+    return {label,name:name.toLocaleLowerCase("ko")};
+   });
+   search.addEventListener("input",()=>{
+    const term=search.value.trim().toLocaleLowerCase("ko");
+    for(const entry of entries)entry.label.hidden=!entry.name.includes(term);
+   });
+   amountInput.addEventListener("input",refreshPreview);
+   picker.append(search,list);
+   form.prepend(title,date,total,picker,preview,status);
+   editor.append(form);
+   refreshPreview();
+   form.addEventListener("submit",async event=>{
+    event.preventDefault();
+    const button=form.querySelector('[type="submit"]');
+    if(!current()||button.disabled)return;
+    const name=title.querySelector("input").value.trim();
+    const eventDate=date.querySelector("input").value;
+    const amount=Number(amountInput.value);
+    const participants=members.filter(member=>selected.has(member.user_id)).map(member=>member.user_id);
+    if(!name||!eventDate){status.textContent="행사명과 날짜를 입력해 주세요.";return;}
+    if(!Number.isInteger(amount)||amount<1||amount>1000000000||!participants.length||participants.length>500||amount<participants.length){
+     status.textContent=eventExpensePreview(amount,participants.length);
+     return;
+    }
+    if(!confirm(name+" · "+money(amount)+"을 "+participants.length+"명에게 분담할까요?"))return;
+    setBusy(button,true,"등록 중…");
+    status.textContent="";
+    try{
+     const result=await supabase.rpc("create_event_expense",{
+      p_id:requestId,p_org:org.id,p_title:name,p_date:eventDate,p_total:amount,p_participants:participants
+     });
+     if(result.error)throw result.error;
+     toast("행사비 정산을 등록했습니다.");
+     if(current())await renderEventExpenses(requestId);
+    }catch(error){if(current())status.textContent=error.message;}
+    finally{setBusy(button,false);}
+   });
+  }
+ }
+
+ for(const expense of expenses){
+  const participants=sharesByExpense.get(expense.id)||[];
+  if(!admin&&!participants.length)continue;
+  const card=el("article",null,"notice-card");
+  card.append(el("h3",expense.title),el("p","행사일 "+expense.event_date,"muted"));
+  if(!admin){
+   const own=participants[0];
+   card.append(el("p","내 부담액 "+money(own.amount)+" · "+(own.paid?"입금 확인 완료":"입금 확인 대기"),"attendance-summary"));
+   root.append(card);
+   continue;
+  }
+  const paid=participants.filter(share=>share.paid);
+  const paidTotal=paid.reduce((sum,share)=>sum+share.amount,0);
+  card.append(el("p","총비용 "+money(expense.total_amount)+" · "+participants.length+"명 분담","attendance-summary"),
+   el("p","입금 확인 "+paid.length+"명 · "+money(paidTotal)+" · 확인 대기 "+money(expense.total_amount-paidTotal)));
+  const details=el("details",null,"event-expense-details");
+  details.open=expense.id===openId;
+  details.append(el("summary","참가자별 부담액과 입금 확인"));
+  const status=el("p",null,"message");
+  status.setAttribute("role","status");
+  const actions=el("div",null,"module-tools");
+  actions.append(excelDownloadButton("정산 엑셀 다운로드",()=>{
+   status.textContent="";
+   const rows=participants.map(share=>[names.get(share.user_id)||"이름 확인 불가",share.amount,share.paid?"입금 확인":"확인 대기",
+    share.paid_at?new Date(share.paid_at).toLocaleString("ko-KR",{timeZone:"Asia/Seoul"}):""]);
+   return downloadExcel("모모_행사비정산_"+expense.event_date+".xlsx",["참가자","부담액(원)","입금 상태","확인 시각(한국 시간)"],rows,{
+    sheetName:"참가자별 정산",
+    extraSheets:[{name:"정산 요약",rows:[["행사",expense.title],["행사일",expense.event_date],["총비용(원)",expense.total_amount],
+     ["참가자",participants.length],["입금 확인(원)",paidTotal],["확인 대기(원)",expense.total_amount-paidTotal]]}]
+   });
+  },error=>{status.textContent=error;}));
+  details.append(actions,status);
+  for(const share of participants){
+   const row=el("div",null,"event-expense-share");
+   const description=el("div");
+   const name=names.get(share.user_id)||"이름 확인 불가";
+   description.append(el("strong",name),el("small",money(share.amount)+" · "+(share.paid?"입금 확인":"확인 대기")));
+   const button=act(share.paid?"확인 취소":"입금 확인",share.paid?"button-ghost":"button-primary",async()=>{
+    if(!current()||button.disabled)return;
+    if(share.paid&&!confirm(name+"님의 입금 확인을 취소할까요?"))return;
+    setBusy(button,true,"저장 중…");
+    try{
+     const result=await supabase.from("organization_event_expense_shares").update({paid:!share.paid})
+      .eq("organization_id",org.id).eq("expense_id",expense.id).eq("user_id",share.user_id)
+      .eq("paid",share.paid).select("user_id").maybeSingle();
+     if(result.error)throw result.error;
+     if(!current())return;
+     await renderEventExpenses(expense.id);
+     if(!result.data)moduleMsg("다른 관리자가 먼저 변경했습니다. 최신 입금 상태를 확인해 주세요.");
+    }catch(error){if(current())status.textContent=error.message;}
+    finally{setBusy(button,false);}
+   });
+   row.append(description,button);
+   details.append(row);
+  }
+  card.append(details);
+  root.append(card);
+ }
+ if(!expenses.length)root.append(el("p",admin?"등록된 행사비 정산이 없습니다.":"내게 배정된 행사비 정산이 없습니다.","muted"));
 }
 
 async function renderTasks(filter="open",editId=null){
