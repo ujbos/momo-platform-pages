@@ -287,7 +287,9 @@ async function searchPublicOrganizations() {
   finally { setBusy(button, false); }
 }
 $("public-org-search-form").addEventListener("submit", event => { event.preventDefault(); searchPublicOrganizations(); });
-searchPublicOrganizations();
+// 페이지를 새로 열 때는 공개 모임을 자동 검색하지 않습니다. 사용자가 검색 버튼을 눌렀을 때만 결과를 표시합니다.
+$("public-org-results")?.replaceChildren(el("p", "검색어 또는 조건을 선택한 뒤 ‘모임 검색’을 눌러주세요.", "muted"));
+$("public-org-result-count").textContent = "";
 async function processPendingInvite() {
   const token = sessionStorage.getItem("momo-invite-token");
   if (!token) return;
