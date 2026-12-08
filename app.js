@@ -686,7 +686,7 @@ async function loadWorkspace() {
   $("user-label").textContent = user.email || "로그인 사용자";
   $("logout-btn").classList.remove("hidden");
   const { data, error } = await supabase.from("organization_memberships")
-    .select("organization_id, role, status, organizations(id,name,slug,logo_url,brand_primary_color,brand_accent_color)")
+    .select("organization_id, role, status, organizations(id,name,slug,logo_url,organization_type,is_public,description,region,brand_primary_color,brand_accent_color)")
     .in("status", ["active","pending"]);
   if (error) {
     showView("dashboard-view");
