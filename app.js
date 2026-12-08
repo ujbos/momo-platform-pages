@@ -1729,20 +1729,22 @@ $("module-close").addEventListener("click",()=>closeModuleDialog($("module-dialo
 function memberImportKey(name,phone){
  return name.replace(/\s/g,"")+"|"+(phone||"").replace(/[\s.()-]/g,"");
 }
-function prepareMemberImport(rows,allPeople,organizationId){
+function prepareMemberImport(rows,allPeople,organizationId,firstRow=1){
     const h=rows[0].map(x=>String(x).trim().toLowerCase());
     const ix={name:csvHeaderIndex(h,["이름","성명","회원명","full_name","name"]),phone:csvHeaderIndex(h,["전화번호","연락처","휴대폰","phone"]),cohort:csvHeaderIndex(h,["졸업기수","졸업 기수","기수","graduation_cohort"]),grade:csvHeaderIndex(h,["회원등급","회원 등급","등급","member_grade"]),plan:csvHeaderIndex(h,["회비방식","회비 납부 방식","납부방식","payment_plan"])};
     if(ix.name<0)throw new Error("이름 열을 찾을 수 없습니다. 첫 행에 '이름' 제목을 넣어 주세요.");
     const seen=new Set(),existing=new Set((allPeople.data||[]).map(p=>memberImportKey(p.full_name,p.phone)));
     const valid=[],errors=[];
     rows.slice(1).forEach((r,i)=>{
+     if(!r.some(value=>String(value??"").trim()))return;
+     const line=firstRow+i+1;
      const name=String(r[ix.name]||"").trim(),phone=ix.phone>=0?String(r[ix.phone]||"").trim():"";
-     if(!name){errors.push((i+2)+"행: 이름 없음");return;}
+     if(!name){errors.push(line+"행: 이름 없음");return;}
      const key=memberImportKey(name,phone);
-     if(seen.has(key)||existing.has(key)){errors.push((i+2)+"행: 중복 회원 제외");return;}
+     if(seen.has(key)||existing.has(key)){errors.push(line+"행: 중복 회원 제외");return;}
      const rawC=ix.cohort>=0?String(r[ix.cohort]||"").trim():"";
      const cohort=rawC?Number(rawC.replace(/회$/,"")):null;
-     if(rawC&&(!Number.isInteger(cohort)||cohort<0)){errors.push((i+2)+"행: 졸업기수 숫자 오류");return;}
+     if(rawC&&(!Number.isInteger(cohort)||cohort<0)){errors.push(line+"행: 졸업기수 숫자 오류");return;}
      const rawPlan=ix.plan>=0?String(r[ix.plan]||"").trim().toLowerCase():"annual";
      const plan=rawPlan==="월납"||rawPlan==="monthly"?"monthly":rawPlan==="회비 제외"||rawPlan==="제외"||rawPlan==="exempt"?"exempt":"annual";
      const rawGrade=ix.grade>=0?String(r[ix.grade]||"").trim():"정회원";
@@ -1778,7 +1780,19 @@ async function renderPeople(editId){
  }
  const search=el("input");search.className="module-search";search.type="search";search.placeholder="이름 또는 전화번호 검색";search.setAttribute("aria-label","회원 이름 또는 전화번호 검색");const host=el("div");root.append(search);
  const tools=el("div",null,"module-tools");
- tools.append(act("회원 명단 엑셀용 CSV 다운로드","button-ghost",()=>downloadCsv("모모_회원명단.csv",["졸업기수","이름","전화번호","회원등급","회비방식"],people.map(p=>[p.graduation_cohort||"",p.full_name,p.phone||"",p.member_grade,p.payment_plan]))));
+ const memberHeaders=["졸업기수","이름","전화번호","회원등급","회비방식"];
+ const memberRows=people.map(p=>[p.graduation_cohort??"",p.full_name,p.phone||"",p.member_grade,p.payment_plan]);
+ function memberExcelButton(label,filename,rows){
+  const button=act(label,"button-ghost",async()=>{
+   setBusy(button,true,"엑셀 만드는 중…");
+   try{await downloadExcel(filename,memberHeaders,rows);}
+   catch(error){moduleMsg(error.message);}
+   finally{setBusy(button,false);}
+  });
+  return button;
+ }
+ tools.append(memberExcelButton("회원 명단 엑셀 다운로드","모모_회원명단.xlsx",memberRows),
+  act("회원 명단 CSV 다운로드","button-ghost",()=>downloadCsv("모모_회원명단.csv",memberHeaders,memberRows)));
  if(registrationPanel){
   const register=act("회원 등록","button-primary",()=>{
    registrationPanel.hidden=!registrationPanel.hidden;
@@ -1788,15 +1802,18 @@ async function renderPeople(editId){
   register.setAttribute("aria-expanded","false");
   tools.prepend(register);
   const importTools=el("div",null,"module-tools");
-  const fileInput=el("input");fileInput.type="file";fileInput.accept=".csv,text/csv";fileInput.hidden=true;
-  const pick=act("회원 CSV 선택","button-ghost",()=>fileInput.click());
+  const fileInput=el("input");fileInput.type="file";fileInput.accept=".xlsx,.csv,text/csv";fileInput.hidden=true;
+  const pick=act("회원 파일 올리기","button-ghost",()=>fileInput.click());
   const preview=el("section",null,"custom-record-card");
   preview.hidden=true;
   importTools.append(
-   act("회원 등록 양식 받기","button-ghost",()=>downloadCsv("모모_회원등록양식.csv",["졸업기수","이름","전화번호","회원등급","회비방식"],[])),
+   memberExcelButton("회원 등록 엑셀 양식","모모_회원등록양식.xlsx",[]),
+   act("회원 등록 CSV 양식","button-ghost",()=>downloadCsv("모모_회원등록양식.csv",memberHeaders,[])),
    pick,fileInput
   );
-  registrationPanel.append(el("h3","CSV 일괄등록"),importTools,preview);
+  registrationPanel.append(el("h3","파일로 일괄 등록"),
+   el("p","엑셀(.xlsx) 또는 CSV 파일을 올리세요. 엑셀에서 전화번호는 0으로 시작하는 번호가 유지되도록 텍스트로 입력해 주세요.","muted"),
+   importTools,preview);
   fileInput.addEventListener("change",async()=>{
    const file=fileInput.files?.[0];if(!file)return;
    const organizationId=selectedOrg.id;
@@ -1804,11 +1821,15 @@ async function renderPeople(editId){
    preview.replaceChildren();
    setBusy(pick,true,"파일 확인 중…");
    try{
-    const rows=parseCsv((await readTextFile(file)).replace(/^\uFEFF/,""));
-    if(rows.length<2)throw new Error("제목 행과 회원 데이터가 포함된 CSV 파일을 선택해 주세요.");
+    const {rows,firstRow}= /\.xlsx$/i.test(file.name)
+     ?await readExcelRows(file)
+     :{rows:parseCsv((await readTextFile(file)).replace(/^\uFEFF/,"")),firstRow:1};
+    if(rows.length<2)throw new Error("제목 행 아래에 회원 정보가 있는 파일을 선택해 주세요.");
     const allPeople=await supabase.from("organization_people").select("full_name,phone").eq("organization_id",organizationId);
     if(allPeople.error)throw allPeople.error;
-    const {valid,errors}=prepareMemberImport(rows,allPeople,organizationId);
+    if(selectedOrg?.id!==organizationId||!root.contains(preview))return;
+    const {valid,errors}=prepareMemberImport(rows,allPeople,organizationId,firstRow);
+    if(!valid.length&&!errors.length)throw new Error("등록할 회원 정보가 없습니다.");
     if(valid.length>500)throw new Error("한 번에 최대 500명까지 등록할 수 있습니다. 파일을 나누어 다시 선택해 주세요.");
     preview.append(el("h3","회원 등록 미리보기"),el("p","등록 가능 "+valid.length+"명 · 제외 "+errors.length+"명"));
     if(valid.length){
@@ -2314,30 +2335,35 @@ async function renderFinance(selectedPeriod={}){
  }
  await renderReport(selectedPeriod.from,selectedPeriod.to);
 }
-async function attendanceExcel(){
+async function loadExcelLibrary(){
  try{return await import("https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs");}
  catch{throw new Error("엑셀 기능을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.");}
 }
 
-async function downloadAttendanceExcel(filename,headers,rows){
- const excel=await attendanceExcel();
+async function downloadExcel(filename,headers,rows){
+ const excel=await loadExcelLibrary();
  const book=excel.utils.book_new();
  const sheet=excel.utils.aoa_to_sheet([headers,...rows]);
  excel.utils.book_append_sheet(book,sheet,"명단");
  excel.writeFile(book,filename);
 }
 
-async function readAttendanceExcel(file,people,valueHeader){
+async function readExcelRows(file){
  if(!/\.xlsx$/i.test(file.name)||file.size>5*1024*1024){
   throw new Error("5MB 이하의 .xlsx 파일을 선택해 주세요.");
  }
- const excel=await attendanceExcel();
+ const excel=await loadExcelLibrary();
  const book=excel.read(await file.arrayBuffer(),{sheets:0,sheetRows:10002});
  const sheet=book.Sheets[book.SheetNames[0]];
  if(!sheet?.["!ref"])throw new Error("엑셀 첫 시트에 명단이 없습니다.");
  const range=excel.utils.decode_range(sheet["!fullref"]||sheet["!ref"]);
  if(range.e.r>10000||range.e.c>49)throw new Error("첫 시트는 제목행 외 10,000행, 최대 50열까지 읽을 수 있습니다.");
- const [header,...rows]=excel.utils.sheet_to_json(sheet,{header:1,defval:"",blankrows:true});
+ const rows=excel.utils.sheet_to_json(sheet,{header:1,defval:"",blankrows:true,raw:false});
+ return {rows,firstRow:range.s.r+1};
+}
+
+async function readAttendanceExcel(file,people,valueHeader){
+ const {rows:[header,...rows],firstRow}=await readExcelRows(file);
  const clean=value=>String(value??"").trim();
  const columns=header.map(clean);
  const nameColumn=columns.findIndex(name=>name==="회원"||name==="이름");
@@ -2357,7 +2383,7 @@ async function readAttendanceExcel(file,people,valueHeader){
  const entries=[];
  for(const [index,row] of rows.entries()){
   if(!row.some(value=>clean(value)))continue;
-  const line=range.s.r+index+2;
+  const line=firstRow+index+1;
   const id=clean(row[idColumn]);
   const name=clean(row[nameColumn]);
   const matches=membersByName.get(name)||[];
@@ -2549,7 +2575,7 @@ async function renderAttendance(){
    const downloadTeams=act("팀 배정 엑셀 양식 받기","button-ghost",async()=>{
     setBusy(downloadTeams,true,"엑셀 만드는 중…");
     try{
-     await downloadAttendanceExcel("모모_팀배정.xlsx",["이름","팀","회원 ID"],
+     await downloadExcel("모모_팀배정.xlsx",["이름","팀","회원 ID"],
       people.map(person=>[person.full_name,teamInputById.get(person.id).value,person.id]));
     }catch(error){excelMessage.textContent=error.message;}
     finally{setBusy(downloadTeams,false);}
@@ -2786,7 +2812,7 @@ async function renderAttendance(){
    const button=act(label,"button-ghost",async()=>{
     if(requiresSaved&&!canDownloadSavedAttendance())return;
     setBusy(button,true,"엑셀 만드는 중…");
-    try{await downloadAttendanceExcel(filename,[...exportHeaders,"회원 ID","행사 ID"],exportRows(members,true));}
+    try{await downloadExcel(filename,[...exportHeaders,"회원 ID","행사 ID"],exportRows(members,true));}
     catch(error){moduleMsg(error.message);}
     finally{setBusy(button,false);}
    });
