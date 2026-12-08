@@ -911,3 +911,58 @@ input,select,textarea{font-size:16px}
   border-color: #174675;
   color: #fff;
 }
+
+.attendance-member-list {
+  list-style: none;
+  margin: 8px 0;
+  padding: 0;
+}
+
+.attendance-member-list li {
+  border-bottom: 1px solid #dce4ed;
+}
+
+.attendance-member-list label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  min-height: 44px;
+  margin: 0;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.attendance-member-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  color: #4f6073;
+}
+
+.attendance-member-check input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+}
+
+.attendance-member-check input:checked + span {
+  color: #174675;
+  font-weight: 800;
+}
+
+.attendance-entry-dialog {
+  width: min(560px,calc(100% - 22px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+}
+
+@media (max-width: 680px) {
+  .attendance-entry-dialog {
+    inset: 12px 0 auto;
+    margin: 0 auto;
+    padding: 16px;
+  }
+}
