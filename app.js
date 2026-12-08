@@ -2478,6 +2478,24 @@ function summarizeAttendancePeriod(people,events,records){
  };
 }
 
+function groupAttendanceTeams(records,people,teamFor){
+ const members=new Map(people.map(person=>[person.id,person]));
+ const teamsByEvent=new Map();
+ for(const record of records){
+  const person=members.get(record.person_id);
+  const name=person?teamFor(person):"";
+  if(!teamsByEvent.has(record.event_id))teamsByEvent.set(record.event_id,new Map());
+  const teams=teamsByEvent.get(record.event_id);
+  if(!teams.has(name))teams.set(name,[]);
+  if(record.is_present)teams.get(name).push(person?.full_name||"이름 확인 불가");
+ }
+ for(const [eventId,teams] of teamsByEvent){
+  const groups=[...teams].sort(([a],[b])=>a&&b?a.localeCompare(b,"ko"):Number(!a)-Number(!b));
+  teamsByEvent.set(eventId,groups);
+ }
+ return teamsByEvent;
+}
+
 function attendanceDialog(titleText,className){
  const dialog=el("dialog",null,"dialog attendance-entry-dialog "+className);
  const title=el("h2",titleText);
@@ -2513,14 +2531,18 @@ async function renderAttendance(){
  const periodEvents=events.filter(event=>event.event_date>=settings.period_start&&event.event_date<=settings.period_end);
  const reports=new Map();
  let savingAttendance=false;
- async function readPeriod(selected){
+ async function readPeriod(selected,includeTeams){
   const result=[];
   for(let start=0;start<selected.length;start+=50){
    const ids=selected.slice(start,start+50).map(event=>event.id);
    result.push(...await loadAttendancePages(()=>supabase.from("attendance_records").select("event_id,person_id,is_present")
     .eq("organization_id",organizationId).in("event_id",ids).order("event_id").order("person_id")));
   }
-  return summarizeAttendancePeriod(people,selected,result);
+  const report=summarizeAttendancePeriod(people,selected,result);
+  if(includeTeams&&allPeople.some(person=>teamFor(person))){
+   report.teamsByEvent=groupAttendanceTeams(result,allPeople,teamFor);
+  }
+  return report;
  }
  function showPeriod(mode){
   if(savingAttendance)return;
@@ -2530,7 +2552,7 @@ async function renderAttendance(){
   if(!openModuleDialog(dialog)){dialog.remove();return;}
   content.append(el("p","기록을 불러오는 중…","muted"));
   const historyView=mode==="history";
-  if(!reports.has(historyView))reports.set(historyView,readPeriod(historyView?events:periodEvents));
+  if(!reports.has(historyView))reports.set(historyView,readPeriod(historyView?events:periodEvents,historyView));
   const request=reports.get(historyView);
   request.then(report=>{
    if(!dialog.open)return;
@@ -2567,6 +2589,24 @@ async function renderAttendance(){
      row.append(info,act("명단 보기","button-ghost",()=>{
       if(selectEvent(event.id))closeModuleDialog(dialog);
      }));
+     const teams=report.teamsByEvent?.get(event.id);
+     if(teams?.length){
+      row.classList.add("attendance-event-history-row");
+      const details=el("details",null,"attendance-event-teams");
+      const teamList=el("div");
+      details.append(el("summary","팀별 참석자"),teamList);
+      details.addEventListener("toggle",()=>{
+       if(!details.open||teamList.childElementCount)return;
+       teamList.append(el("small","현재 팀 배정 기준"));
+       for(const [team,names] of teams){
+        const group=el("p");
+        group.append(el("strong",(team||"팀 미지정")+" · "+names.length+"명"),
+         el("small",names.length?[...names].sort((a,b)=>a.localeCompare(b,"ko")).join(", "):"참석자 없음"));
+        teamList.append(group);
+       }
+      });
+      row.append(details);
+     }
      list.append(row);
     }
    }else{
