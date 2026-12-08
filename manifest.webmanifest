@@ -1,0 +1,13 @@
+{
+  "id":"./",
+  "name":"모모 | 모두의 모임",
+  "short_name":"모모",
+  "description":"모임을 더 쉽게, 관리를 더 편하게.",
+  "lang":"ko-KR",
+  "start_url":"./",
+  "scope":"./",
+  "display":"standalone",
+  "background_color":"#f4f6fa",
+  "theme_color":"#101827",
+  "icons":[{"src":"./momo-icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}]
+}
