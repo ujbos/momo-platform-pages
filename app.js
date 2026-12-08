@@ -2033,17 +2033,30 @@ async function renderFinance(editId){
  const filter=el("div",null,"finance-filter");
  filter.append(makeField("시작일","finance-from","date",""),makeField("종료일","finance-to","date",""));
  const apply=act("기간 조회","button-primary",()=>{const from=$("finance-from").value,to=$("finance-to").value;if(from&&to&&from>to)return moduleMsg("시작일은 종료일보다 늦을 수 없습니다.");renderReport(from,to);});
- filter.append(apply);root.append(filter);
+ filter.append(apply);
+ const filterPanel=el("details",null,"finance-secondary");
+ filterPanel.append(el("summary","기간 선택"),filter);
  let filtered=items;
- const summary=el("div",null,"finance-summary"),tableHost=el("div"),actionHost=el("div",null,"module-tools");
- root.append(summary,actionHost,tableHost);
- if(editId?canOperate("finance","update"):canOperate("finance","create")){
-  const p=items.find(x=>x.id===editId),f=makeForm("finance-form",p?"거래 수정":"거래 등록");
-  f.prepend(makeField("날짜","f-date","date",p?.transaction_date||new Date().toISOString().slice(0,10)));
-  f.prepend(makeSelect("구분","f-type",[["income","수입"],["expense","지출"]],p?.transaction_type||"income"));
-  f.prepend(makeField("항목","f-category","text",p?.category,"예: 회비, 행사비"));
-  f.prepend(makeMoneyField("금액(원)","f-amount",p?.amount));
-  f.prepend(makeField("내용","f-desc","text",p?.description,"선택 입력"));
+ let reportRequest=0;
+ const summary=el("div",null,"finance-summary");
+ const tableHost=el("div");
+ const actionHost=el("div",null,"module-tools");
+ const exportPanel=el("details",null,"finance-secondary");
+ exportPanel.append(el("summary","다운로드·인쇄"),actionHost);
+ root.append(summary);
+ const p=editId&&canOperate("finance","update")?items.find(x=>x.id===editId):null;
+ if(p||canOperate("finance","create")){
+  const formPanel=el("details",null,"finance-entry");
+  formPanel.open=!!p;
+  const f=makeForm("finance-form",p?"변경사항 저장":"거래 등록");
+  formPanel.append(el("summary",p?"거래 수정":"＋ 새 거래 등록"),f);
+  f.prepend(
+   makeField("날짜","f-date","date",p?.transaction_date||localToday()),
+   makeSelect("구분","f-type",[["income","수입"],["expense","지출"]],p?.transaction_type||"income"),
+   makeField("항목","f-category","text",p?.category,"예: 회비, 행사비"),
+   makeMoneyField("금액(원)","f-amount",p?.amount),
+   makeField("내용 (선택)","f-desc","text",p?.description,"")
+  );
   const receiptLabel=el("label","증빙 파일 (PDF/JPG/PNG/WEBP, 최대 10MB)");
   const receiptInput=el("input");receiptInput.type="file";receiptInput.accept="application/pdf,image/jpeg,image/png,image/webp";receiptLabel.append(receiptInput);f.insertBefore(receiptLabel,f.querySelector('[type="submit"]'));
   if(p?.receipt_path){
@@ -2071,15 +2084,18 @@ async function renderFinance(editId){
     if(p?.receipt_path&&uploadedPath&&p.receipt_path!==uploadedPath){
      const rm=await supabase.storage.from("momo-receipts").remove([p.receipt_path]);if(rm.error)console.warn("이전 증빙 파일 정리 실패",rm.error.message);
     }
+    uploadedPath=null;
     toast("재정 거래 저장 완료");await renderFinance();
    }catch(e){
     if(uploadedPath){const rm=await supabase.storage.from("momo-receipts").remove([uploadedPath]);if(rm.error)console.warn("업로드 파일 정리 실패",rm.error.message);}
     moduleMsg(e.message);
    }finally{setBusy(btn,false);}
   });
-  root.insertBefore(f,filter);
+  root.append(formPanel);
  }
+ root.append(filterPanel,tableHost,exportPanel);
  async function renderReport(from="",to=""){
+  const request=++reportRequest;
   filtered=items.filter(p=>(!from||p.transaction_date>=from)&&(!to||p.transaction_date<=to));
   const inc=filtered.filter(x=>x.transaction_type==="income").reduce((s,x)=>s+Number(x.amount),0);
   const out=filtered.filter(x=>x.transaction_type==="expense").reduce((s,x)=>s+Number(x.amount),0);
@@ -2104,7 +2120,21 @@ async function renderFinance(editId){
    }
    return[p.transaction_date,p.transaction_type==="income"?"수입":"지출",p.category,money(p.amount),p.description||"",receipt,actions];
   }));
-  tableHost.replaceChildren(makeTable(["날짜","구분","항목","금액","내용","증빙","관리"],rows));
+  if(request!==reportRequest)return;
+  if(rows.length){
+   const headers=["날짜","구분","항목","금액","내용","증빙","관리"];
+   const table=makeTable(headers,rows);
+   table.classList.add("member-list","finance-mobile-list");
+   for(const row of table.querySelectorAll("tbody tr")){
+    Array.from(row.cells).forEach((cell,index)=>{
+     cell.dataset.memberLabel=headers[index];
+     if((index===4&&!cell.textContent) || (index===5&&cell.textContent==="-") || (index===6&&!cell.firstElementChild?.childElementCount)){
+      cell.classList.add("finance-mobile-empty");
+     }
+    });
+   }
+   tableHost.replaceChildren(table);
+  }else tableHost.replaceChildren(el("p","이 기간에 등록된 거래가 없습니다.","muted"));
   actionHost.replaceChildren(
    act("재정 거래 CSV 다운로드","button-ghost",()=>downloadCsv("모모_재정거래.csv",["날짜","구분","항목","금액","내용"],filtered.map(p=>[p.transaction_date,p.transaction_type==="income"?"수입":"지출",p.category,p.amount,p.description||""]))),
    act("기간별 결산 PDF 인쇄","button-primary",()=>{
