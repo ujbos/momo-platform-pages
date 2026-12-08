@@ -898,6 +898,23 @@ $("notification-pref-save").addEventListener("click",async()=>{
   finally { setBusy(button,false); }
 });
 $("notification-inbox-close").addEventListener("click",()=>$("notification-inbox-dialog").close());
+$("notification-mark-all-read").addEventListener("click",async()=>{
+  const button=$("notification-mark-all-read");
+  if(!selectedOrg||!currentUserId)return;
+  setBusy(button,true,"처리 중…");
+  try{
+    const {error}=await supabase.from("organization_notifications")
+      .update({read_at:new Date().toISOString()})
+      .eq("organization_id",selectedOrg.id)
+      .eq("recipient_user_id",currentUserId)
+      .is("read_at",null);
+    if(error)throw error;
+    await loadOrganizationNotifications();
+    await loadDashboardNotifications();
+    toast("읽지 않은 알림을 모두 읽음 처리했습니다.");
+  }catch(error){toast("알림을 일괄 처리하지 못했습니다.");console.warn(error);}
+  finally{setBusy(button,false);}
+});
 
 async function refreshPendingJoinAlert(showNewRequest = true) {
   const button = $("pending-join-alert");
