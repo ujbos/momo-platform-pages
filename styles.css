@@ -605,3 +605,74 @@ input,select,textarea{font-size:16px}
     font-size: 15px;
   }
 }
+
+@media (max-width: 680px) {
+  .member-list.module-table-wrap {
+    border: 0;
+    overflow: visible;
+  }
+
+  .member-list .module-table,
+  .member-list tbody {
+    display: block;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .member-list thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .member-list tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px 12px;
+    margin-bottom: 10px;
+    padding: 14px;
+    border: 1px solid #dce4ed;
+    border-radius: 12px;
+    background: #fff;
+  }
+
+  .member-list tbody td {
+    padding: 0;
+    border: 0;
+    font-size: 15px;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .member-list tbody td[data-member-label]::before {
+    content: attr(data-member-label);
+    display: block;
+    margin-bottom: 2px;
+    font-size: 13px;
+    color: #4f6073;
+  }
+
+  .member-list td[data-member-label="이름"] {
+    order: -1;
+    grid-column: 1 / -1;
+    font-size: 18px;
+    font-weight: 800;
+  }
+
+  .member-list td[data-member-label="관리"] {
+    grid-column: 1 / -1;
+  }
+
+  .member-list tbody td[data-member-label="이름"]::before,
+  .member-list tbody td[data-member-label="관리"]::before {
+    display: none;
+  }
+
+  .member-list .module-actions .button {
+    min-height: 44px;
+    font-size: 15px;
+    padding-inline: 12px;
+  }
+}
