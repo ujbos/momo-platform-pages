@@ -807,3 +807,43 @@ input,select,textarea{font-size:16px}
     display: none;
   }
 }
+
+.finance-current-balance {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 3px 12px;
+  padding: 10px 12px;
+  margin: 0 0 10px;
+  border-radius: 10px;
+  background: #17395b;
+  color: #fff;
+}
+
+.finance-current-balance strong {
+  font-size: clamp(18px,4.5vw,24px);
+  overflow-wrap: anywhere;
+}
+
+.finance-current-balance small {
+  flex-basis: 100%;
+  color: #e2eaf4;
+}
+
+.finance-entry-dialog {
+  width: min(610px,calc(100% - 22px));
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+}
+
+@media (max-width: 680px) {
+  .finance-entry-dialog {
+    inset: 12px 0 auto;
+    margin: 0 auto;
+    padding: 16px;
+  }
+}
