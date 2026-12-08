@@ -18,7 +18,7 @@ if (inviteQueryToken && /^[a-f0-9]{64}$/i.test(inviteQueryToken)) {
   history.replaceState({}, document.title, location.pathname + location.hash);
 }
 
-const { moduleRegistry, moduleInfo, moduleCategories } = await import("./modules/registry.mjs?v=20261208-event-expenses");
+const { moduleRegistry, moduleInfo, moduleCategories } = await import("./modules/registry.mjs?v=20261209-golf");
 const { modulePermissionCatalog, modulePermissionActions } = await import("./modules/permissions.mjs");
 const organizationTemplates = {
  sports:{base:["members","schedule","attendance","notices"],extra:["dues","finance","photos","resources","meals","tournament"]},
@@ -1724,6 +1724,7 @@ async function openModule(key){
   else if(key==="resources")await renderResources();
   else if(key==="meals")await renderMeals();
   else if(key==="tournament")await renderTournament();
+  else if(key==="golf")await renderGolfRounds();
   else if(key==="offerings")await renderOfferings();
   else $("module-content").append(el("p","준비 중인 기능입니다.","muted"));
  }catch(e){moduleMsg("불러오지 못했습니다: "+(e.message||"오류"));}
@@ -3284,6 +3285,150 @@ function openScheduleSurvey(schedule,root,organization){
  load().then(()=>{if(isCurrent())status.textContent="";}).catch(()=>{
   if(isCurrent())status.textContent="응답을 불러오지 못했습니다. 조사 창을 다시 열어 주세요.";
  });
+}
+
+function golfStandings(groups){
+ const scored=groups.flatMap((group,index)=>group.players
+  .filter(player=>Number.isInteger(player.strokes))
+  .map(player=>({...player,group:index+1})));
+ scored.sort((a,b)=>a.strokes-b.strokes||a.name.localeCompare(b.name,"ko")||a.group-b.group);
+ let rank=0;
+ return scored.map((player,index)=>{
+  if(index===0||player.strokes!==scored[index-1].strokes)rank=index+1;
+  return {...player,rank};
+ });
+}
+
+async function renderGolfRounds(openId=null){
+ const root=$("module-content");
+ const org=selectedOrg;
+ const userId=currentUserId;
+ const admin=canManageOrg(org);
+ const current=()=>selectedOrg?.id===org.id&&activeModule==="golf"&&$("module-dialog").open;
+ root.replaceChildren(el("p","라운드를 불러오는 중…","muted"));
+ const rounds=await loadPagedRows(()=>supabase.from("organization_golf_rounds")
+  .select("id,title,course,round_date,holes,groups,revision").eq("organization_id",org.id)
+  .order("round_date",{ascending:false}).order("id"));
+ if(!current())return;
+ root.replaceChildren();
+ function editRound(round=null){
+  const {dialog,content}=attendanceDialog(round?"라운드 수정":"골프 라운드 등록","golf-round-dialog");
+  const form=makeForm("golf-round-form","라운드 저장");
+  const title=makeField("라운드 이름","golf-title","text",round?.title||"","예: 12월 정기 라운드");
+  const date=makeField("라운드 날짜","golf-date","date",round?.round_date||localToday());
+  const course=makeField("골프장","golf-course","text",round?.course||"","");
+  const holes=makeSelect("홀 수","golf-holes",[["18","18홀"],["9","9홀"]],String(round?.holes||18));
+  for(const field of [title,course])field.querySelector("input").maxLength=120;
+  const groupHost=el("div",null,"golf-editor-groups");
+  const status=el("p",null,"message");
+  status.setAttribute("role","status");
+  const groups=[];
+  let nextKey=0;
+  const add=act("조 추가","button-ghost",()=>addGroup());
+  function renumberGroups(){
+   groups.forEach((group,index)=>{group.legend.textContent=(index+1)+"조";group.remove.disabled=groups.length===1;});
+   add.disabled=groups.length>=30;
+  }
+  function addGroup(existing={}){
+   if(groups.length>=30)return;
+   const key=++nextKey;
+   const enclosure=el("fieldset",null,"golf-editor-group");
+   const legend=el("legend");
+   const tee=makeField("티오프 시간 (선택)","golf-tee-"+key,"time",existing.tee_time||"");
+   const players=Array.from({length:4},(_,index)=>{
+    const person=existing.players?.[index];
+    const fields=el("div",null,"golf-player-fields");
+    const name=makeField("참가자 "+(index+1),"golf-player-"+key+"-"+index,"text",person?.name||"","");
+    const strokes=makeField("총타수","golf-strokes-"+key+"-"+index,"number",person?.strokes??"","");
+    name.querySelector("input").maxLength=50;
+    strokes.querySelector("input").max="999";
+    fields.append(name,strokes);
+    return {fields,name:name.querySelector("input"),strokes:strokes.querySelector("input")};
+   });
+   const remove=act("이 조 빼기","button-ghost",()=>{
+    if(groups.length===1)return;
+    groups.splice(groups.findIndex(group=>group.enclosure===enclosure),1);
+    enclosure.remove();
+    renumberGroups();
+   });
+   enclosure.append(legend,tee,...players.map(player=>player.fields),remove);
+   groupHost.append(enclosure);
+   groups.push({enclosure,legend,tee:tee.querySelector("input"),players,remove});
+   renumberGroups();
+  }
+  for(const group of round?.groups||[{}])addGroup(group);
+  form.prepend(title,date,course,holes,groupHost,add,status);
+  content.append(form);
+  root.append(dialog);
+  if(!openModuleDialog(dialog)){dialog.remove();return;}
+  form.addEventListener("submit",async event=>{
+   event.preventDefault();
+   const button=form.querySelector('[type="submit"]');
+   if(button.disabled||!current()||!dialog.open)return;
+   status.textContent="";
+   const count=Number(holes.querySelector("select").value);
+   const values={title:title.querySelector("input").value.trim(),course:course.querySelector("input").value.trim(),
+    round_date:date.querySelector("input").value,holes:count,groups:[]};
+   if(!values.title||!values.course||!values.round_date){
+    status.textContent="라운드 이름, 골프장, 날짜를 입력해 주세요.";
+    return;
+   }
+   for(const [index,group] of groups.entries()){
+    const players=[];
+    for(const field of group.players){
+     const name=field.name.value.trim();
+     const raw=field.strokes.value;
+     const strokes=raw===""?null:Number(raw);
+     if(!name&&strokes===null)continue;
+     if(!name||field.strokes.validity.badInput||
+        (strokes!==null&&(!Number.isInteger(strokes)||strokes<count||strokes>999))){
+      status.textContent=(index+1)+"조의 참가자 이름과 총타수를 확인해 주세요. 총타수는 "+count+"~999 사이 정수입니다.";
+      return;
+     }
+     players.push({name,strokes});
+    }
+    if(!players.length){status.textContent=(index+1)+"조 참가자를 한 명 이상 입력해 주세요.";return;}
+    values.groups.push({tee_time:group.tee.value||null,players});
+   }
+   setBusy(button,true,"저장 중…");
+   try{
+    const table=supabase.from("organization_golf_rounds");
+    const query=round?table.update({...values,revision:round.revision+1}).eq("organization_id",org.id)
+     .eq("id",round.id).eq("revision",round.revision):table.insert({...values,organization_id:org.id,created_by:userId});
+    const result=await query.select("id").maybeSingle();
+    if(result.error)throw result.error;
+    if(!result.data){status.textContent="다른 관리자가 먼저 수정했습니다. 창을 닫고 새로고침한 뒤 다시 편집해 주세요.";return;}
+    toast("라운드를 저장했습니다.");
+    if(current()&&dialog.open){
+     dialog.addEventListener("close",()=>{if(current())renderGolfRounds(result.data.id).catch(error=>moduleMsg(error.message));},{once:true});
+     closeModuleDialog(dialog);
+    }
+   }catch(error){if(dialog.open)status.textContent=error.message;}
+   finally{setBusy(button,false);}
+  });
+ }
+ if(admin)root.append(act("＋ 골프 라운드 등록","button-primary",()=>editRound()));
+ if(!rounds.length)root.append(el("p","등록된 골프 라운드가 없습니다.","muted"));
+ for(const round of rounds){
+  const card=el("article",null,"notice-card");
+  const groups=round.groups;
+  const details=el("details",null,"golf-round-details");
+  details.open=round.id===openId;
+  const ranked=golfStandings(groups);
+  const numPlayers=groups.reduce((sum,group)=>sum+group.players.length,0);
+  card.append(el("h3",round.title),el("p",round.round_date+" · "+round.course+" · "+round.holes+"홀 · "+numPlayers+"명","muted"));
+  details.append(el("summary","조 편성·총타수 순위"));
+  for(const [index,group] of groups.entries()){
+   const heading=(index+1)+"조"+(group.tee_time?" · 티오프 "+group.tee_time:" · 시간 미정");
+   details.append(el("p",heading+"\n"+group.players.map(player=>player.name+(player.strokes===null?"":" "+player.strokes+"타")).join(" · ")));
+  }
+  details.append(el("h4","총타수 순위"),ranked.length?
+   makeTable(["순위","참가자","조","총타수"],ranked.map(entry=>[entry.rank+"위",entry.name,entry.group+"조",entry.strokes+"타"])):
+   el("p","총타수가 입력되면 순위가 표시됩니다.","muted"));
+  card.append(details);
+  if(admin)card.append(act("조 편성·타수 수정","button-ghost",()=>editRound(round)));
+  root.append(card);
+ }
 }
 
 function eventExpensePreview(total,count){
