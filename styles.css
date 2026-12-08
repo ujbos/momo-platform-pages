@@ -966,3 +966,75 @@ input,select,textarea{font-size:16px}
     padding: 16px;
   }
 }
+
+.attendance-dashboard {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 0 0 12px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: #17395b;
+  color: #fff;
+}
+
+.attendance-dashboard-heading, .attendance-dashboard-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.attendance-dashboard-heading {
+  justify-content: space-between;
+  margin-bottom: 7px;
+}
+
+.attendance-dashboard-heading small {
+  color: #e2eaf4;
+}
+
+.attendance-dashboard-actions .button {
+  flex: 1 1 auto;
+  min-height: 36px;
+  padding: 5px 8px;
+  font-size: 13px;
+}
+
+.attendance-team-settings {
+  grid-column: 1 / -1;
+}
+
+.attendance-team-settings summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.attendance-period-list {
+  list-style: none;
+  padding: 0;
+}
+
+.attendance-period-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px solid #dce4ed;
+}
+
+.attendance-period-list li div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.attendance-period-list small {
+  display: block;
+  margin-top: 3px;
+  color: #4f6073;
+}
+
+.attendance-period-list .button {
+  flex-shrink: 0;
+}
