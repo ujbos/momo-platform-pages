@@ -768,6 +768,27 @@ async function renderOrganizationModules(org){
   card.tabIndex=0;card.setAttribute("role","button");card.addEventListener("click",()=>openCustomModule(mod));
   card.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();openCustomModule(mod);}});grid.append(card);
  });
+ if(org.id==="a3d1fbfc-b556-4292-9544-330e6d5b70ad" && canManageOrg(org)){
+  const planned=el("details",null,"module-card");
+  planned.style.gridColumn="1 / -1";
+  planned.append(el("summary","개발 중·예정 관리항목"));
+  const pending=["tournament","offerings"].filter(key=>!map.get(key)?.enabled);
+  if(pending.length){
+   planned.append(el("h3","개발 중"));
+   const list=el("ul");
+   for(const key of pending)list.append(el("li",moduleInfo[key][1]+" · 서버 연결 대기"));
+   planned.append(list);
+  }
+  planned.append(el("h3","개발 예정"));
+  const groups=[["회원·활동",["직원관리","가족관리","팀 관리","경기 기록·순위","경조사","봉사활동"]],["예약·운영",["차량관리","차량예약","시설예약","일정예약","거래처 관리","업무관리","물품·재고관리"]],["교육·소통",["수강관리","성적관리","게시판","채팅"]],["회계",["후원금 관리","회계 확장"]]];
+  for(const [category,names] of groups){
+   planned.append(el("h3",category));
+   const list=el("ul");
+   for(const name of names)list.append(el("li",name));
+   planned.append(list);
+  }
+  grid.append(planned);
+ }
  if(error||customError)grid.append(el("p","관리항목을 불러오지 못했습니다. 새로고침 후 다시 시도해 주세요.","message"));
 }
 async function loadOrganizationNotificationPreferences() {
@@ -1562,6 +1583,8 @@ async function openModule(key){
   else if(key==="photos")await renderPhotos();
   else if(key==="resources")await renderResources();
   else if(key==="meals")await renderMeals();
+  else if(key==="tournament")await renderTournament();
+  else if(key==="offerings")await renderOfferings();
   else $("module-content").append(el("p","준비 중인 기능입니다.","muted"));
  }catch(e){moduleMsg("불러오지 못했습니다: "+(e.message||"오류"));}
 }
