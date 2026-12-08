@@ -1372,6 +1372,20 @@ const money = v => new Intl.NumberFormat("ko-KR").format(Number(v||0))+"원";
 function el(tag,text,cls){const x=document.createElement(tag);if(text!==undefined&&text!==null)x.textContent=String(text);if(cls)x.className=cls;return x;}
 function makeField(label,id,type,value,placeholder){const w=el("label",label);const x=el("input");x.id=id;x.type=type||"text";x.value=value??"";x.placeholder=placeholder||"";if(type==="number")x.min="0";w.append(x);return w;}
 function makeSelect(label,id,opts,value){const w=el("label",label),s=el("select");s.id=id;opts.forEach(a=>{const o=el("option",a[1]);o.value=a[0];s.append(o);});s.value=value||opts[0][0];w.append(s);return w;}
+function makeMoneyField(label,id,value){
+ const field=el("div",null,"money-field");
+ const labelField=makeField(label,id,"number",value,"금액");
+ const input=labelField.querySelector("input");
+ input.inputMode="numeric";
+ const presets=el("div",null,"money-presets");
+ presets.setAttribute("role","group");
+ presets.setAttribute("aria-label",label+" 빠른 입력");
+ for(const [caption,amount] of [["5천원",5000],["1만원",10000],["5만원",50000],["10만원",100000]]){
+  presets.append(act(caption,"button-ghost",()=>{input.value=String(amount);}));
+ }
+ field.append(labelField,presets);
+ return field;
+}
 function makeForm(id,submit){const f=el("form",null,"module-form");f.id=id;const b=el("button",submit,"button button-primary");b.type="submit";f.append(b);return f;}
 function moduleMsg(t,ok){const m=$("module-message");if(m){m.textContent=t||"";m.style.color=ok?"#31845c":"#b34a3c";}}
 function makeTable(headers,rows){const wrap=el("div",null,"module-table-wrap"),t=el("table",null,"module-table"),head=el("thead"),hr=el("tr");headers.forEach(h=>hr.append(el("th",h)));head.append(hr);t.append(head);const body=el("tbody");rows.forEach(row=>{const tr=el("tr");row.forEach(v=>{const td=el("td");if(v instanceof Node)td.append(v);else td.textContent=String(v??"");tr.append(td);});body.append(tr);});if(!rows.length){const tr=el("tr"),td=el("td","등록된 자료가 없습니다.");td.colSpan=headers.length;tr.append(td);body.append(tr);}t.append(body);wrap.append(t);return wrap;}
@@ -1414,27 +1428,40 @@ function localToday(){
    .map(part=>String(part).padStart(2,"0")).join("-");
 }
 
+function parseTournamentEntryNames(value){
+ return value.split(/[\r\n,，、;；\u2028\u2029]+/).map(name=>name.trim()).filter(Boolean);
+}
 async function renderTournament(){
  const root=$("module-content");root.replaceChildren();
  const canCreateTournament=canOperate("tournament","create");
  const canUpdateTournament=canOperate("tournament","update");
  if(canCreateTournament){
   const form=makeForm("tournament-create-form","대회 만들기");
-  const names=el("textarea");names.id="t-entries";names.rows=5;names.placeholder="참가자 또는 팀 이름을 한 줄에 하나씩 입력";names.required=true;
+  const names=el("textarea");names.id="t-entries";names.rows=5;names.placeholder="예: 청룡팀, 백호팀";names.required=true;
   const label=el("label","참가자·팀 명단");label.append(names);
+  const entryHint=el("small","줄바꿈이나 쉼표로 이름을 구분해 주세요. 현재 0개 · 최소 2개");
+  entryHint.id="t-entry-hint";
+  entryHint.setAttribute("aria-live","polite");
+  names.setAttribute("aria-describedby",entryHint.id);
+  names.addEventListener("input",()=>{
+   const count=parseTournamentEntryNames(names.value).length;
+   entryHint.textContent="줄바꿈이나 쉼표로 이름을 구분해 주세요. 현재 "+count+"개 · 최소 2개";
+  });
   form.prepend(
    makeField("대회 이름","t-title","text","","예: 봄맞이 배드민턴 대회"),
    makeField("종목","t-sport","text","","테니스, 배드민턴, 탁구 등"),
    makeSelect("경기 유형","t-format",[["singles","개인전"],["doubles","복식"],["team","단체전"]],"singles"),
    makeSelect("경기 방식","t-type",[["knockout","토너먼트"],["round_robin","풀리그"]],"knockout"),
    makeField("경기 날짜 (선택)","t-date","date","",""),
-   label
+   label,
+   entryHint
   );
   form.addEventListener("submit",async e=>{
    e.preventDefault();const btn=form.querySelector('[type="submit"]');setBusy(btn,true,"대진표 생성 중…");
    try{
-    const entryNames=$("t-entries").value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
-    if(entryNames.length<2)throw new Error("참가자 또는 팀을 2개 이상 입력해 주세요.");
+    const entryNames=parseTournamentEntryNames(names.value);
+    if(entryNames.length<2)throw new Error("참가자 또는 팀을 2개 이상 입력해 주세요. 예: 청룡팀, 백호팀");
+    if(entryNames.some(name=>[...name].length>120))throw new Error("참가자 또는 팀 이름은 120자 이하로 입력해 주세요.");
     if(entryNames.length>128)throw new Error("한 대회에는 최대 128팀까지 등록할 수 있습니다.");
     const payload={organization_id:selectedOrg.id,title:$("t-title").value.trim(),sport:$("t-sport").value.trim(),match_format:$("t-format").value,competition_type:$("t-type").value,event_date:$("t-date").value||null,created_by:currentUserId};
     if(payload.title.length<2||payload.sport.length<2)throw new Error("대회 이름과 종목을 입력해 주세요.");
@@ -1555,7 +1582,7 @@ async function renderOfferings(){
   form.prepend(
    personLabel,
    makeSelect("헌금 종류","o-type",[["tithe","십일조"],["sunday","주일헌금"],["thanksgiving","감사헌금"],["mission","선교헌금"],["building","건축헌금"],["other","기타"]],"sunday"),
-   makeField("금액","o-amount","number","","금액"),
+   makeMoneyField("금액","o-amount",""),
    makeField("납입 날짜","o-date","date",localToday(),""),
    makeField("메모 (선택)","o-memo","text","","")
   );
@@ -1707,7 +1734,7 @@ async function renderFinance(editId){
   f.prepend(makeField("날짜","f-date","date",p?.transaction_date||new Date().toISOString().slice(0,10)));
   f.prepend(makeSelect("구분","f-type",[["income","수입"],["expense","지출"]],p?.transaction_type||"income"));
   f.prepend(makeField("항목","f-category","text",p?.category,"예: 회비, 행사비"));
-  f.prepend(makeField("금액(원)","f-amount","number",p?.amount,"금액"));
+  f.prepend(makeMoneyField("금액(원)","f-amount",p?.amount));
   f.prepend(makeField("내용","f-desc","text",p?.description,"선택 입력"));
   const receiptLabel=el("label","증빙 파일 (PDF/JPG/PNG/WEBP, 최대 10MB)");
   const receiptInput=el("input");receiptInput.type="file";receiptInput.accept="application/pdf,image/jpeg,image/png,image/webp";receiptLabel.append(receiptInput);f.insertBefore(receiptLabel,f.querySelector('[type="submit"]'));
