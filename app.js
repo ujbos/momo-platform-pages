@@ -18,7 +18,7 @@ if (inviteQueryToken && /^[a-f0-9]{64}$/i.test(inviteQueryToken)) {
   history.replaceState({}, document.title, location.pathname + location.hash);
 }
 
-const { moduleRegistry, moduleInfo, moduleCategories } = await import("./modules/registry.mjs?v=20261208-polls");
+const { moduleRegistry, moduleInfo, moduleCategories } = await import("./modules/registry.mjs?v=20261208-tasks");
 const { modulePermissionCatalog, modulePermissionActions } = await import("./modules/permissions.mjs");
 const organizationTemplates = {
  sports:{base:["members","schedule","attendance","notices"],extra:["dues","finance","photos","resources","meals","tournament"]},
@@ -1717,6 +1717,7 @@ async function openModule(key){
   else if(key==="attendance")await renderAttendance();
   else if(key==="schedule")await renderSchedules();
   else if(key==="polls")await renderPolls();
+  else if(key==="tasks")await renderTasks();
   else if(key==="notices")await renderNotices();
   else if(key==="photos")await renderPhotos();
   else if(key==="resources")await renderResources();
@@ -3282,6 +3283,142 @@ function openScheduleSurvey(schedule,root,organization){
  load().then(()=>{if(isCurrent())status.textContent="";}).catch(()=>{
   if(isCurrent())status.textContent="응답을 불러오지 못했습니다. 조사 창을 다시 열어 주세요.";
  });
+}
+
+async function renderTasks(filter="open",editId=null){
+ const root=$("module-content");
+ const org=selectedOrg;
+ const userId=currentUserId;
+ const current=()=>selectedOrg?.id===org.id&&activeModule==="tasks"&&$("module-dialog").open;
+ const manager=canManageOrg(org);
+ root.replaceChildren();
+ const [items,schedules,memberResult]=await Promise.all([
+  loadPagedRows(()=>supabase.from("organization_tasks").select("id,title,due_date,schedule_id,assignee_user_id,assignee_name,completed")
+   .eq("organization_id",org.id).order("due_date",{nullsFirst:false}).order("created_at",{ascending:false}).order("id")),
+  loadPagedRows(()=>supabase.from("organization_schedules").select("id,title,event_date")
+   .eq("organization_id",org.id).order("event_date",{ascending:false}).order("id")),
+  manager?callMemberManager("list").catch(()=>null):null
+ ]);
+ if(!current())return;
+ const scheduleById=new Map(schedules.map(item=>[item.id,item]));
+ const t=manager?items.find(item=>item.id===editId):null;
+ const filters=[["open","진행 중"],["unassigned","담당자 없음"],["mine","내 할 일"],["done","완료"]];
+ const visible=task=>filter==="done"?task.completed:
+  filter==="mine"?task.assignee_user_id===userId:
+  !task.completed&&(filter!=="unassigned"||!task.assignee_user_id);
+
+ async function changeTask(button,task,values){
+  if(!current()||button.disabled)return;
+  setBusy(button,true,"저장 중…");
+  moduleMsg("");
+  try{
+   let query=supabase.from("organization_tasks").update(values).eq("organization_id",org.id).eq("id",task.id);
+   if(!manager||!t){
+    query=query.eq("completed",task.completed);
+    query=task.assignee_user_id?query.eq("assignee_user_id",task.assignee_user_id):query.is("assignee_user_id",null);
+   }
+   const result=await query.select("id").maybeSingle();
+   if(result.error)throw result.error;
+   if(!result.data){
+    await renderTasks(filter);
+    moduleMsg("다른 회원이 먼저 변경했습니다. 새로 표시된 목록을 확인해 주세요.");
+    return;
+   }
+   toast("할 일을 저장했습니다.");
+   if(current())await renderTasks(filter);
+  }catch(error){if(current())moduleMsg(error.message);}
+  finally{setBusy(button,false);}
+ }
+
+ if(manager){
+  const members=(memberResult?.members||[]).filter(member=>member.status==="active");
+  const form=makeForm("task-editor-form",t?"변경사항 저장":"할 일 등록");
+  const title=makeField("할 일","task-title","text",t?.title||"","예: 송년회 식당 예약");
+  title.querySelector("input").maxLength=120;
+  const deadline=makeField("마감일 (선택)","task-deadline","date",t?.due_date||"");
+  const memberOptions=[["","회원 자원 신청 받기"],...members.map(member=>[member.user_id,member.full_name||member.email||"모임 회원"])];
+  if(t?.assignee_user_id&&!members.some(member=>member.user_id===t.assignee_user_id)){
+   memberOptions.push([t.assignee_user_id,t.assignee_name||"기존 담당자"]);
+  }
+  const assignee=makeSelect("담당자","task-assignee",memberOptions,t?.assignee_user_id||"");
+  const schedule=makeSelect("연결할 일정 (선택)","task-schedule",
+   [["","일정 연결 없음"],...schedules.map(item=>[item.id,item.event_date+" · "+item.title])],t?.schedule_id||"");
+  form.prepend(title,deadline,assignee,schedule);
+  if(!memberResult)form.prepend(el("p","회원 목록을 불러오지 못했습니다. 담당자를 비워 두면 자원 신청을 받을 수 있습니다.","muted"));
+  if(t)form.append(act("취소","button-ghost",()=>renderTasks(filter)));
+  form.addEventListener("submit",async event=>{
+   event.preventDefault();
+   const button=form.querySelector('[type="submit"]');
+   if(!current()||button.disabled)return;
+   const name=title.querySelector("input").value.trim();
+   if(!name){moduleMsg("할 일 이름을 입력해 주세요.");return;}
+   const values={
+    title:name,due_date:deadline.querySelector("input").value||null,
+    assignee_user_id:assignee.querySelector("select").value||null,
+    schedule_id:schedule.querySelector("select").value||null
+   };
+   if(t){
+    if(values.assignee_user_id!==t.assignee_user_id)values.completed=false;
+    await changeTask(button,t,values);
+    return;
+   }
+   setBusy(button,true,"등록 중…");
+   moduleMsg("");
+   try{
+    const result=await supabase.from("organization_tasks").insert({...values,organization_id:org.id,created_by:userId});
+    if(result.error)throw result.error;
+    toast("할 일을 등록했습니다.");
+    if(current())await renderTasks(filter==="done"||filter==="mine"?"open":filter);
+   }catch(error){if(current())moduleMsg(error.message);}
+   finally{setBusy(button,false);}
+  });
+  const editor=el("details",null,"custom-record-card");
+  editor.open=!!t;
+  editor.append(el("summary",t?"할 일 수정":"새 할 일 등록"),form);
+  root.append(editor);
+ }
+ const navigation=el("div",null,"module-tools");
+ navigation.setAttribute("role","group");
+ navigation.setAttribute("aria-label","할 일 보기");
+ for(const [value,label] of filters){
+  const button=act(label,value===filter?"button-primary":"button-ghost",()=>{
+   moduleMsg("");
+   renderTasks(value).catch(error=>moduleMsg(error.message));
+  });
+  button.setAttribute("aria-pressed",String(value===filter));
+  navigation.append(button);
+ }
+ root.append(navigation);
+ const list=el("div");
+ for(const task of items.filter(visible)){
+  const card=el("article",null,"notice-card");
+  const schedule=scheduleById.get(task.schedule_id);
+  const details=[task.completed?"완료":"진행 중",task.assignee_user_id===userId?"담당자 나":
+   task.assignee_user_id?"담당자 "+(task.assignee_name||"모임 회원"):"담당자 없음"];
+  if(task.due_date)details.push("마감 "+task.due_date);
+  if(schedule)details.push("일정 "+schedule.event_date+" "+schedule.title);
+  card.append(el("h3",task.title),el("p",details.join(" · "),"muted"));
+  const actions=el("div",null,"module-tools");
+  if(!task.completed&&!task.assignee_user_id){
+   const claim=act("제가 맡을게요","button-primary",()=>changeTask(claim,task,{assignee_user_id:userId}));
+   actions.append(claim);
+  }
+  if(!task.completed&&task.assignee_user_id&&(manager||task.assignee_user_id===userId)){
+   const complete=act("완료","button-primary",()=>changeTask(complete,task,{completed:true}));
+   actions.append(complete);
+  }
+  if(manager){
+   actions.append(act("수정","button-ghost",()=>renderTasks(filter,task.id).catch(error=>moduleMsg(error.message))));
+   if(task.completed){
+    const reopen=act("다시 진행","button-ghost",()=>changeTask(reopen,task,{completed:false}));
+    actions.append(reopen);
+   }
+  }
+  card.append(actions);
+  list.append(card);
+ }
+ if(!list.childElementCount)list.append(el("p","표시할 할 일이 없습니다.","muted"));
+ root.append(list);
 }
 
 async function renderPolls(){
