@@ -1913,11 +1913,16 @@ async function renderSchedules(editId){
  if(r.error)throw r.error;const items=r.data||[];
  if(editId?canOperate("schedule","update"):canOperate("schedule","create")){
   const p=items.find(x=>x.id===editId),f=makeForm("schedule-form",p?"일정 수정":"일정 등록");
-  f.prepend(makeField("일정명","s-title","text",p?.title,"예: 정기 모임"));
-  f.prepend(makeField("날짜","s-date","date",p?.event_date||new Date().toISOString().slice(0,10)));
-  f.prepend(makeField("시간","s-time","time",p?.event_time||""));
-  f.prepend(makeField("장소","s-location","text",p?.location||"","장소 입력"));
-  f.prepend(makeTextArea("내용","s-content",p?.content||"","일정 안내"));
+  const today=new Date();
+  const localDate=[today.getFullYear(),today.getMonth()+1,today.getDate()]
+    .map(part=>String(part).padStart(2,"0")).join("-");
+  f.prepend(
+    makeField("일정명","s-title","text",p?.title,"예: 정기 모임"),
+    makeField("날짜","s-date","date",p?.event_date||localDate),
+    makeField("시간 (선택)","s-time","time",p?.event_time||""),
+    makeField("장소 (선택)","s-location","text",p?.location||"","장소 입력"),
+    makeTextArea("내용 (선택)","s-content",p?.content||"","일정 안내")
+  );
   if(p)f.append(act("취소","button-ghost",()=>renderSchedules()));
   f.addEventListener("submit",async e=>{e.preventDefault();const b=f.querySelector('[type="submit"]');setBusy(b,true,"저장 중…");try{
    const data={organization_id:selectedOrg.id,title:$("s-title").value.trim(),event_date:$("s-date").value,event_time:$("s-time").value||null,location:$("s-location").value.trim()||null,content:$("s-content").value.trim()||null,created_by:currentUserId,updated_at:new Date().toISOString()};
