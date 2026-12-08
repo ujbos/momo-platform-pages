@@ -1296,15 +1296,57 @@ async function renderCustomRecords(){
  });
  if(!data?.length)host.append(el("p","아직 등록된 내용이 없습니다.","muted"));
 }
+const moduleDialogStack=[];
+let moduleDialogSequence=0;
+let closingModuleDialog=null;
+const dialogHistorySession=Date.now().toString(36);
+
+function openModuleDialog(dialog,replaceDialog=null){
+ if(dialog.open||closingModuleDialog)return false;
+ const previous=moduleDialogStack.at(-1);
+ if(replaceDialog && (previous?.dialog!==replaceDialog||!replaceDialog.open))return false;
+ const id=dialogHistorySession+"-"+(++moduleDialogSequence);
+ dialog.showModal();
+ const state={...history.state,momoModuleDialog:id};
+ if(replaceDialog){
+  history.replaceState(state,"");
+  moduleDialogStack.pop();
+  replaceDialog.close();
+ }else history.pushState(state,"");
+ moduleDialogStack.push({id,dialog});
+ dialog.oncancel=event=>{
+  if(event.defaultPrevented)return;
+  event.preventDefault();
+  closeModuleDialog(dialog);
+ };
+ return true;
+}
+
+function closeModuleDialog(dialog){
+ const current=moduleDialogStack.at(-1);
+ if(current?.dialog!==dialog||closingModuleDialog)return;
+ closingModuleDialog=current.id;
+ history.back();
+}
+
+window.addEventListener("popstate",event=>{
+ closingModuleDialog=null;
+ const keep=moduleDialogStack.findIndex(entry=>entry.id===event.state?.momoModuleDialog);
+ while(moduleDialogStack.length>keep+1){
+  const {dialog}=moduleDialogStack.pop();
+  if(dialog.open)dialog.close();
+ }
+});
+
 async function openCustomModule(mod){
  activeCustomModule=mod;$("custom-module-heading").textContent=mod.title;
  $("custom-module-help").textContent=mod.description||"이 모임에서 추가한 사용자 정의 관리항목입니다.";
  resetCustomRecordForm();message("custom-module-message","");
  $("custom-record-form").classList.toggle("hidden",!canOperate("custom","create") && !canOperate("custom","update"));
- $("custom-module-dialog").showModal();
+ if(!openModuleDialog($("custom-module-dialog")))return;
  try{await renderCustomRecords();}catch(error){message("custom-module-message","자료를 불러오지 못했습니다: "+error.message);}
 }
-$("custom-module-close").addEventListener("click",()=>$("custom-module-dialog").close());
+$("custom-module-close").addEventListener("click",()=>closeModuleDialog($("custom-module-dialog")));
 $("custom-record-cancel").addEventListener("click",resetCustomRecordForm);
 $("custom-record-form").addEventListener("submit",async e=>{
  e.preventDefault();if(!selectedOrg||!activeCustomModule||!canOperate("custom",$("custom-record-id").value?"update":"create"))return;
@@ -1666,7 +1708,7 @@ async function renderOfferings(){
 }
 async function openModule(key){
  $("module-dialog").classList.toggle("member-management-dialog",key==="members");
- activeModule=key;$("module-title").textContent=moduleInfo[key]?.[1]||"모임 관리";$("module-content").replaceChildren();moduleMsg("");$("module-dialog").showModal();
+ activeModule=key;$("module-title").textContent=moduleInfo[key]?.[1]||"모임 관리";$("module-content").replaceChildren();moduleMsg("");if(!openModuleDialog($("module-dialog")))return;
  try{
   if(key==="members")await renderPeople();
   else if(key==="dues")await renderDues();
@@ -1682,7 +1724,7 @@ async function openModule(key){
   else $("module-content").append(el("p","준비 중인 기능입니다.","muted"));
  }catch(e){moduleMsg("불러오지 못했습니다: "+(e.message||"오류"));}
 }
-$("module-close").addEventListener("click",()=>$("module-dialog").close());
+$("module-close").addEventListener("click",()=>closeModuleDialog($("module-dialog")));
 
 function memberImportKey(name,phone){
  return name.replace(/\s/g,"")+"|"+(phone||"").replace(/[\s.()-]/g,"");
@@ -2087,13 +2129,13 @@ async function renderFinance(selectedPeriod={}){
  if(canOperate("finance","create")){
   root.append(act("＋ 새 거래 등록","button-primary",()=>openFinanceEntry().catch(error=>moduleMsg(error.message))));
  }
- async function openFinanceEntry(p){
-  if(!canOperate("finance",p?"update":"create")||root.querySelector(".finance-entry-dialog[open]"))return;
+ async function openFinanceEntry(p,replaceDialog=null){
+  if(!canOperate("finance",p?"update":"create")||root.querySelector(".finance-entry-dialog[open]:not(.finance-transaction-dialog)"))return;
   const dialog=el("dialog",null,"dialog finance-entry-dialog");
   const title=el("h2",p?"거래 수정":"새 거래 등록");
   title.id="finance-entry-title";
   dialog.setAttribute("aria-labelledby",title.id);
-  const close=act("닫기","button-ghost",()=>dialog.close());
+  const close=act("닫기","button-ghost",()=>closeModuleDialog(dialog));
   const heading=el("div",null,"dialog-head");
   heading.append(title,close);
   const message=el("p",null,"message");
@@ -2142,7 +2184,7 @@ async function renderFinance(selectedPeriod={}){
      const rm=await supabase.storage.from("momo-receipts").remove([p.receipt_path]);if(rm.error)console.warn("이전 증빙 파일 정리 실패",rm.error.message);
     }
     uploadedPath=null;
-    dialog.close();
+    closeModuleDialog(dialog);
     toast("재정 거래 저장 완료");
     await renderFinance({from:$("finance-from").value,to:$("finance-to").value,type:activeType}).catch(error=>moduleMsg(error.message));
    }catch(e){
@@ -2150,7 +2192,7 @@ async function renderFinance(selectedPeriod={}){
     message.textContent=e.message;
    }finally{setBusy(btn,false);close.disabled=false;}
   });
-  dialog.showModal();
+  if(!openModuleDialog(dialog,replaceDialog))dialog.remove();
  }
  root.append(filterPanel,tableHost,exportPanel);
  function openTransaction(transaction){
@@ -2160,7 +2202,7 @@ async function renderFinance(selectedPeriod={}){
   const title=el("h2",transaction.category);
   title.id="finance-transaction-title";
   dialog.setAttribute("aria-labelledby",title.id);
-  const close=act("닫기","button-ghost",()=>dialog.close());
+  const close=act("닫기","button-ghost",()=>closeModuleDialog(dialog));
   heading.append(title,close);
   const income=transaction.transaction_type==="income";
   dialog.append(heading,el("p",transaction.transaction_date+" · "+(income?"수입":"지출")+" · "+money(transaction.amount)));
@@ -2173,8 +2215,7 @@ async function renderFinance(selectedPeriod={}){
   const actions=el("div",null,"module-tools");
   if(canOperate("finance","update")){
    actions.append(act("수정","button-ghost",()=>{
-    dialog.close();
-    openFinanceEntry(transaction).catch(error=>moduleMsg(error.message));
+    openFinanceEntry(transaction,dialog).catch(error=>moduleMsg(error.message));
    }));
   }
   if(canOperate("finance","delete")){
@@ -2188,7 +2229,7 @@ async function renderFinance(selectedPeriod={}){
       const rm=await supabase.storage.from("momo-receipts").remove([transaction.receipt_path]);
       if(rm.error)console.warn("증빙 파일 정리 실패",rm.error.message);
      }
-     dialog.close();
+     closeModuleDialog(dialog);
      toast("거래 삭제 완료");
      await renderFinance({from:$("finance-from").value,to:$("finance-to").value,type:activeType}).catch(error=>moduleMsg(error.message));
     }catch(error){status.textContent=error.message;}
@@ -2199,7 +2240,7 @@ async function renderFinance(selectedPeriod={}){
   if(actions.childElementCount)dialog.append(actions);
   dialog.addEventListener("close",()=>dialog.remove());
   root.append(dialog);
-  dialog.showModal();
+  if(!openModuleDialog(dialog)){dialog.remove();return;}
   if(!transaction.receipt_path){
    status.textContent="등록된 증빙서류가 없습니다.";
    return;
