@@ -1380,9 +1380,22 @@ function makeMoneyField(label,id,value){
  const presets=el("div",null,"money-presets");
  presets.setAttribute("role","group");
  presets.setAttribute("aria-label",label+" 빠른 입력");
+ const buttons=new Map();
+ const updateSelection=()=>{
+  for(const [amount,button] of buttons){
+   button.setAttribute("aria-pressed",String(input.value!=="" && Number(input.value)===amount));
+  }
+ };
  for(const [caption,amount] of [["5천원",5000],["1만원",10000],["5만원",50000],["10만원",100000]]){
-  presets.append(act(caption,"button-ghost",()=>{input.value=String(amount);}));
+  const button=act(caption,"money-preset",()=>{
+   input.value=String(amount);
+   updateSelection();
+  });
+  buttons.set(amount,button);
+  presets.append(button);
  }
+ input.addEventListener("input",updateSelection);
+ updateSelection();
  field.append(labelField,presets);
  return field;
 }
