@@ -786,27 +786,7 @@ input,select,textarea{font-size:16px}
   margin-top: 8px;
 }
 
-@media (max-width: 680px) {
-  .finance-mobile-list td[data-member-label="항목"],
-  .finance-mobile-list td[data-member-label="금액"] {
-    order: -1;
-    font-size: 17px;
-    font-weight: 800;
-  }
 
-  .finance-mobile-list td[data-member-label="금액"] {
-    text-align: right;
-  }
-
-  .finance-mobile-list td[data-member-label="내용"],
-  .finance-mobile-list td[data-member-label="관리"] {
-    grid-column: 1 / -1;
-  }
-
-  .finance-mobile-list tbody td.finance-mobile-empty {
-    display: none;
-  }
-}
 
 .finance-current-balance {
   position: sticky;
@@ -846,4 +826,58 @@ input,select,textarea{font-size:16px}
     margin: 0 auto;
     padding: 16px;
   }
+}
+
+.finance-transaction-list {
+  list-style: none;
+  margin: 8px 0 12px;
+  padding: 0;
+}
+
+.finance-transaction-list li + li {
+  border-top: 1px solid #e0e6ee;
+}
+
+.finance-transaction-list .finance-transaction-button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: #fff;
+  color: #203b57;
+  text-align: left;
+}
+
+.finance-transaction-button:hover {
+  background: #edf4fb;
+}
+
+.finance-transaction-info {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.finance-transaction-info small {
+  color: #4f6073;
+  font-size: 12px;
+}
+
+.finance-transaction-amount {
+  font-size: 15px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.finance-transaction-receipt .button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  text-decoration: none;
 }
