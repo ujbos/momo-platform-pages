@@ -708,7 +708,13 @@ async function loadWorkspace() {
   showView("dashboard-view");
   await loadDashboardNotifications();
   const deepId=sessionStorage.getItem("momo-push-org");
-  if(deepId){const org=memberships.find(x=>x.id===deepId);sessionStorage.removeItem("momo-push-org");if(org){await openOrganization(org);setTimeout(async()=>{try{await loadOrganizationNotificationPreferences();await loadOrganizationNotifications();const dialog=$("notification-inbox-dialog");dialog.showModal();const notificationId=sessionStorage.getItem("momo-push-notification");const action=notificationId?$("notification-inbox-list").querySelector('[data-notification-id="'+notificationId+'"] .button-primary'):null;if(action)action.click();}catch(e){console.warn(e);}sessionStorage.removeItem("momo-push-notification");},250);}}
+  if (deepId) {
+    const organization = memberships.find(org => org.id === deepId);
+    const notificationId = sessionStorage.getItem("momo-push-notification");
+    sessionStorage.removeItem("momo-push-org");
+    sessionStorage.removeItem("momo-push-notification");
+    if (organization) await openPushNotification(organization, notificationId);
+  }
 }
 
 async function loadDashboardNotifications(){
@@ -825,6 +831,78 @@ async function disableOrganizationPushForCurrentOrg(){
   if(!selectedOrg||!currentUserId)return;const reg=await navigator.serviceWorker?.getRegistration("./"),sub=await reg?.pushManager?.getSubscription();if(!sub)return;
   const {error}=await supabase.from("organization_push_subscriptions").delete().eq("organization_id",selectedOrg.id).eq("user_id",currentUserId).eq("endpoint",sub.endpoint);if(error)throw error;
 }
+const notificationModules = new Map([
+  ["notice", "notices"],
+  ["schedule", "schedule"],
+  ["dues", "dues"]
+]);
+
+function canOpenOrganizationNotification(item, organization) {
+  return notificationModules.has(item.notification_type)
+    || (item.notification_type === "join_request" && canManageOrg(organization));
+}
+
+async function openPushNotification(organization, notificationId) {
+  await openOrganization(organization);
+  try {
+    if (notificationId) {
+      const { data, error } = await supabase.from("organization_notifications")
+        .select("id,notification_type,target_id,read_at")
+        .eq("id", notificationId)
+        .eq("organization_id", organization.id)
+        .eq("recipient_user_id", currentUserId)
+        .maybeSingle();
+      if (error) throw error;
+      if (selectedOrg?.id !== organization.id) return;
+      if (data && canOpenOrganizationNotification(data, organization)) {
+        await openOrganizationNotification(data);
+        return;
+      }
+    }
+  } catch (error) {
+    console.warn("푸시 알림 조회 실패:", error);
+  }
+  if (selectedOrg?.id === organization.id) $("notification-inbox-btn").click();
+}
+
+async function openOrganizationNotification(item) {
+  const organization = selectedOrg;
+  if (!organization || !canOpenOrganizationNotification(item, organization)) return;
+  try {
+    $("notification-inbox-dialog").close();
+    if (item.notification_type === "join_request") {
+      $("members-permissions-btn").click();
+    } else {
+      await openModule(notificationModules.get(item.notification_type));
+      if (selectedOrg?.id !== organization.id) return;
+      if (item.target_id) {
+        const target = $("module-content").querySelector(
+          '[data-notification-target="' + CSS.escape(item.target_id) + '"]'
+        );
+        if (target) {
+          target.scrollIntoView({ behavior: "smooth", block: "center" });
+          target.classList.add("notification-target-highlight");
+        }
+      }
+    }
+    if (!item.read_at) {
+      const { error } = await supabase.from("organization_notifications")
+        .update({ read_at: new Date().toISOString() })
+        .eq("id", item.id)
+        .eq("organization_id", organization.id)
+        .eq("recipient_user_id", currentUserId);
+      if (error) {
+        toast("알림을 읽음으로 표시하지 못했습니다.");
+        console.warn(error);
+      }
+    }
+    if (selectedOrg?.id === organization.id) await loadOrganizationNotifications();
+  } catch (error) {
+    toast("해당 내용을 열지 못했습니다.");
+    console.warn(error);
+  }
+}
+
 async function loadOrganizationNotifications() {
   const button = $("notification-inbox-btn");
   const badge = $("notification-inbox-count");
@@ -856,27 +934,10 @@ async function loadOrganizationNotifications() {
           await loadOrganizationNotifications();
         } catch(err) { toast("알림 상태를 변경하지 못했습니다."); console.warn(err); }
       }));
-      if (item.notification_type === "join_request" && canManageOrg(selectedOrg)) actions.append(act("가입 신청 확인","button-primary",()=>{
-        $("notification-inbox-dialog").close();
-        $("members-permissions-btn").click();
-      }));
-      else if (["notice","schedule","dues"].includes(item.notification_type)) actions.append(act("내용 보기","button-primary",async()=>{
-        try {
-          if(!item.read_at) {
-            const {error:updateError}=await supabase.from("organization_notifications")
-              .update({read_at:new Date().toISOString()}).eq("id",item.id).eq("organization_id",selectedOrg.id);
-            if(updateError) throw updateError;
-          }
-          $("notification-inbox-dialog").close();
-          const moduleKey=item.notification_type==="notice"?"notices":item.notification_type==="schedule"?"schedule":"dues";
-          await openModule(moduleKey);
-          if(item.target_id) {
-            const target=$("module-content").querySelector('[data-notification-target="'+item.target_id+'"]');
-            if(target) {target.scrollIntoView({behavior:"smooth",block:"center"});target.classList.add("notification-target-highlight");}
-          }
-          await loadOrganizationNotifications();
-        } catch(err) { toast("해당 내용을 열지 못했습니다."); console.warn(err); }
-      }));
+      if (canOpenOrganizationNotification(item, selectedOrg)) {
+        const label = item.notification_type === "join_request" ? "가입 신청 확인" : "내용 보기";
+        actions.append(act(label, "button-primary", () => openOrganizationNotification(item)));
+      }
       card.append(copy,actions);host.append(card);
     });
   } catch (error) {
