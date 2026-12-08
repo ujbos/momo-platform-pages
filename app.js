@@ -2314,6 +2314,81 @@ async function renderFinance(selectedPeriod={}){
  }
  await renderReport(selectedPeriod.from,selectedPeriod.to);
 }
+async function attendanceExcel(){
+ try{return await import("https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs");}
+ catch{throw new Error("엑셀 기능을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.");}
+}
+
+async function downloadAttendanceExcel(filename,headers,rows){
+ const excel=await attendanceExcel();
+ const book=excel.utils.book_new();
+ const sheet=excel.utils.aoa_to_sheet([headers,...rows]);
+ excel.utils.book_append_sheet(book,sheet,"명단");
+ excel.writeFile(book,filename);
+}
+
+async function readAttendanceExcel(file,people,valueHeader){
+ if(!/\.xlsx$/i.test(file.name)||file.size>5*1024*1024){
+  throw new Error("5MB 이하의 .xlsx 파일을 선택해 주세요.");
+ }
+ const excel=await attendanceExcel();
+ const book=excel.read(await file.arrayBuffer(),{sheets:0,sheetRows:10002});
+ const sheet=book.Sheets[book.SheetNames[0]];
+ if(!sheet?.["!ref"])throw new Error("엑셀 첫 시트에 명단이 없습니다.");
+ const range=excel.utils.decode_range(sheet["!fullref"]||sheet["!ref"]);
+ if(range.e.r>10000||range.e.c>49)throw new Error("첫 시트는 제목행 외 10,000행, 최대 50열까지 읽을 수 있습니다.");
+ const [header,...rows]=excel.utils.sheet_to_json(sheet,{header:1,defval:"",blankrows:true});
+ const clean=value=>String(value??"").trim();
+ const columns=header.map(clean);
+ const nameColumn=columns.findIndex(name=>name==="회원"||name==="이름");
+ const idColumn=columns.indexOf("회원 ID");
+ const valueColumn=columns.indexOf(valueHeader);
+ const eventColumn=columns.indexOf("행사 ID");
+ if((nameColumn<0&&idColumn<0)||valueColumn<0)throw new Error("첫 줄에 ‘이름’과 ‘"+valueHeader+"’ 열을 넣어 주세요.");
+
+ const membersById=new Map(people.map(person=>[person.id,person]));
+ const membersByName=new Map();
+ for(const person of people){
+  const name=clean(person.full_name);
+  if(!membersByName.has(name))membersByName.set(name,[]);
+  membersByName.get(name).push(person);
+ }
+ const seen=new Set();
+ const entries=[];
+ for(const [index,row] of rows.entries()){
+  if(!row.some(value=>clean(value)))continue;
+  const line=range.s.r+index+2;
+  const id=clean(row[idColumn]);
+  const name=clean(row[nameColumn]);
+  const matches=membersByName.get(name)||[];
+  const person=id?membersById.get(id):matches.length===1?matches[0]:null;
+  if(!id&&matches.length>1)throw new Error(line+"행에 동명이인이 있습니다. 내려받은 양식의 회원 ID를 사용해 주세요.");
+  if(!person)throw new Error(line+"행의 회원을 찾을 수 없습니다.");
+  if(seen.has(person.id))throw new Error(line+"행의 회원이 파일에 여러 번 나옵니다.");
+  seen.add(person.id);
+  entries.push({person,value:clean(row[valueColumn]),eventId:clean(row[eventColumn]),line});
+ }
+ if(!entries.length)throw new Error("엑셀 파일에 회원 명단이 없습니다.");
+ return entries;
+}
+
+function attendanceExcelUpload(label,onFile){
+ const input=el("input");
+ input.type="file";
+ input.accept=".xlsx";
+ input.hidden=true;
+ const button=act(label,"button-ghost",()=>input.click());
+ input.addEventListener("change",async()=>{
+  const file=input.files[0];
+  input.value="";
+  if(!file||button.disabled)return;
+  setBusy(button,true,"엑셀 읽는 중…");
+  try{await onFile(file);}
+  finally{setBusy(button,false);}
+ });
+ return [input,button];
+}
+
 async function loadAttendancePages(makeQuery){
  const rows=[];
  const size=500;
@@ -2466,13 +2541,44 @@ async function renderAttendance(){
     person,field:makeField(person.full_name,"attendance-team-"+person.id,"text",teamFor(person),"예: 청룡팀")
    }));
    const teams=el("details",null,"attendance-team-settings");
-   teams.append(el("summary","회원별 팀 배정"),el("p","같은 팀 이름을 넣으면 함께 표시됩니다. 빈칸은 팀 미지정입니다.","muted"),...teamFields.map(({field})=>field));
+   teams.append(el("summary","회원별 팀 배정"));
+   const excelTools=el("div",null,"module-tools");
+   const excelMessage=el("p",null,"message");
+   excelMessage.setAttribute("role","status");
+   const teamInputById=new Map(teamFields.map(({person,field})=>[person.id,field.querySelector("input")]));
+   const downloadTeams=act("팀 배정 엑셀 양식 받기","button-ghost",async()=>{
+    setBusy(downloadTeams,true,"엑셀 만드는 중…");
+    try{
+     await downloadAttendanceExcel("모모_팀배정.xlsx",["이름","팀","회원 ID"],
+      people.map(person=>[person.full_name,teamInputById.get(person.id).value,person.id]));
+    }catch(error){excelMessage.textContent=error.message;}
+    finally{setBusy(downloadTeams,false);}
+   });
+   const [teamFile,uploadTeams]=attendanceExcelUpload("팀 배정 엑셀 올리기",async file=>{
+    const submit=form.querySelector('[type="submit"]');
+    if(submit.disabled)return;
+    submit.disabled=true;
+    excelMessage.textContent="";
+    try{
+     const entries=await readAttendanceExcel(file,people,"팀");
+     for(const {value,line} of entries){
+      if(value.length>50)throw new Error(line+"행의 팀 이름은 50자 이하로 입력해 주세요.");
+     }
+     if(!dialog.open||selectedOrg?.id!==organizationId)return;
+     for(const {person,value} of entries)teamInputById.get(person.id).value=value;
+     excelMessage.textContent=entries.length+"명의 팀 배정을 불러왔습니다. 내용을 확인한 뒤 ‘설정 저장’을 눌러 주세요.";
+    }catch(error){excelMessage.textContent=error.message;}
+    finally{submit.disabled=false;}
+   });
+   excelTools.append(downloadTeams,teamFile,uploadTeams);
+   teams.append(el("p","팀 이름이 같으면 한 팀으로 표시됩니다. 엑셀에서 팀을 비워 두면 해당 회원의 팀 배정이 해제됩니다.","muted"),
+    excelTools,excelMessage,...teamFields.map(({field})=>field));
    const message=el("p",null,"message");
    message.setAttribute("role","status");
    form.prepend(from,to,teams,message);
    form.addEventListener("submit",async event=>{
     event.preventDefault();
-    if(selectedOrg?.id!==organizationId||!canManageOrg(selectedOrg))return;
+    if(selectedOrg?.id!==organizationId||!canManageOrg(selectedOrg)||uploadTeams.disabled)return;
     const start=from.querySelector("input").value;
     const end=to.querySelector("input").value;
     if(!start||!end||start>end){message.textContent="올바른 집계 시작일과 종료일을 선택해 주세요.";return;}
@@ -2658,16 +2764,69 @@ async function renderAttendance(){
    });
    tools.append(save);
   }
-  tools.append(act("저장된 출석 명단 CSV 다운로드","button-ghost",()=>{
-   if(hasChanges){moduleMsg("변경한 출석을 먼저 저장한 후 다운로드해 주세요.");return;}
-   if(!stored.size){moduleMsg("아직 저장된 출석 기록이 없습니다.");return;}
-   downloadCsv(
-    "모모_출석명단_"+event.event_date+".csv",
-    ["행사일","행사명","팀(현재 배정)","회원","출석"],
-    roster.filter(person=>stored.has(person.id)).sort((a,b)=>teamFor(a).localeCompare(teamFor(b),"ko"))
-     .map(person=>[event.event_date,event.title,teamFor(person)||"팀 미지정",person.full_name,stored.get(person.id)?"참석":"불참"])
-   );
+  const exportHeaders=["행사일","행사명","팀(현재 배정)","회원","출석"];
+  function exportRows(members,hasIds){
+   return [...members].sort((a,b)=>teamFor(a).localeCompare(teamFor(b),"ko")).map(person=>{
+    const status=stored.has(person.id)?(stored.get(person.id)?"참석":"불참"):"";
+    const row=[event.event_date,event.title,teamFor(person)||"팀 미지정",person.full_name,status];
+    return hasIds?[...row,person.id,event.id]:row;
+   });
+  }
+  function canDownloadSavedAttendance(){
+   if(hasChanges){moduleMsg("변경한 출석을 먼저 저장한 후 다운로드해 주세요.");return false;}
+   if(!stored.size){moduleMsg("아직 저장된 출석 기록이 없습니다.");return false;}
+   return true;
+  }
+  const basename="모모_출석명단_"+event.event_date;
+  const savedPeople=roster.filter(person=>stored.has(person.id));
+  tools.append(act("출석 명단 CSV 다운로드","button-ghost",()=>{
+   if(canDownloadSavedAttendance())downloadCsv(basename+".csv",exportHeaders,exportRows(savedPeople,false));
   }));
+  function excelButton(label,filename,members,requiresSaved){
+   const button=act(label,"button-ghost",async()=>{
+    if(requiresSaved&&!canDownloadSavedAttendance())return;
+    setBusy(button,true,"엑셀 만드는 중…");
+    try{await downloadAttendanceExcel(filename,[...exportHeaders,"회원 ID","행사 ID"],exportRows(members,true));}
+    catch(error){moduleMsg(error.message);}
+    finally{setBusy(button,false);}
+   });
+   return button;
+  }
+  tools.append(excelButton("출석 명단 엑셀 다운로드",basename+".xlsx",savedPeople,true));
+  if(canSave&&people.length){
+   const editableById=new Map(inputs.map(item=>[item.person.id,item]));
+   const [file,upload]=attendanceExcelUpload("출석 엑셀 올리기",async file=>{
+    moduleMsg("");
+    try{
+     const entries=await readAttendanceExcel(file,roster,"출석");
+     const changes=[];
+     for(const {person,eventId,value,line} of entries){
+      if(eventId&&eventId!==event.id)throw new Error(line+"행의 행사와 현재 선택한 행사가 다릅니다.");
+      if(!value)continue;
+      if(value!=="참석"&&value!=="불참")throw new Error(line+"행의 출석은 ‘참석’ 또는 ‘불참’으로 입력해 주세요.");
+      const present=value==="참석";
+      if(!person.is_active){
+       if(stored.get(person.id)!==present)throw new Error(line+"행의 비활성 회원 출석은 수정할 수 없습니다.");
+       continue;
+      }
+      changes.push({item:editableById.get(person.id),present});
+     }
+     if(!changes.length)throw new Error("‘참석’ 또는 ‘불참’이 입력된 활동 회원이 없습니다.");
+     if(request!==requestNumber||selectedOrg?.id!==organizationId||activeModule!=="attendance"||
+        !$("module-dialog").open||!host.contains(upload)||savingAttendance)return;
+     for(const {item,present} of changes){
+      item.checkbox.checked=present;
+      item.status.textContent=present?"참석":"불참";
+     }
+     hasChanges=true;
+     updateSummary();
+     moduleMsg(event.title+" 행사에 "+changes.length+"명의 출석을 불러왔습니다. 내용을 확인한 뒤 ‘출석 저장’을 눌러 주세요.",true);
+    }catch(error){
+     if(request===requestNumber&&host.contains(upload))moduleMsg(error.message);
+    }
+   });
+   tools.append(excelButton("출석 엑셀 양식 받기","모모_출석양식_"+event.event_date+".xlsx",people,false),file,upload);
+  }
   if(names.length){
    const options=[["all","전체 회원"],...names.map(name=>["team:"+name,name])];
    if(roster.some(person=>!teamFor(person)))options.push(["none","팀 미지정"]);
