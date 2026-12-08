@@ -1202,8 +1202,11 @@ async function loadModuleSettings(){
  };
  if(search&&!search.dataset.bound){search.addEventListener("input",updateFilter);search.dataset.bound="1";}
  if(search)search.value="";updateFilter();
- await renderCustomModuleSettings();
  if(!$("builtin-module-save")){const save=act("선택한 모듈 적용","button-primary",async()=>{const b=save;setBusy(b,true,"저장 중…");try{await saveBuiltInModuleSettings();}catch(e){message("module-settings-message",e.message);}finally{setBusy(b,false);}});save.id="builtin-module-save";host.after(save);}
+ try{await renderCustomModuleSettings();}
+ catch{
+  $("custom-module-list").replaceChildren(el("p","사용자 정의 관리항목을 불러오지 못했습니다.","muted"));
+ }
 }
 async function renderCustomModuleSettings(){
  const host=$("custom-module-list");host.replaceChildren();
