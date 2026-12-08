@@ -2436,7 +2436,7 @@ function attendanceExcelUpload(label,onFile){
  return [input,button];
 }
 
-async function loadAttendancePages(makeQuery){
+async function loadPagedRows(makeQuery){
  const rows=[];
  const size=500;
  for(let offset=0;;offset+=size){
@@ -2563,9 +2563,9 @@ async function renderAttendance(){
  const organizationId=selectedOrg.id;
  root.replaceChildren();
  const [events,allPeople,settingsResult]=await Promise.all([
-  loadAttendancePages(()=>supabase.from("attendance_events").select("id,event_date,title,description")
+  loadPagedRows(()=>supabase.from("attendance_events").select("id,event_date,title,description")
    .eq("organization_id",organizationId).order("event_date",{ascending:false}).order("created_at",{ascending:false}).order("id")),
-  loadAttendancePages(()=>supabase.from("organization_people").select("id,full_name,is_active")
+  loadPagedRows(()=>supabase.from("organization_people").select("id,full_name,is_active")
    .eq("organization_id",organizationId).order("graduation_cohort",{nullsFirst:false}).order("full_name").order("id")),
   supabase.from("organization_attendance_settings")
    .select("period_start,period_end,teams").eq("organization_id",organizationId).maybeSingle()
@@ -2583,7 +2583,7 @@ async function renderAttendance(){
   const result=[];
   for(let start=0;start<selected.length;start+=50){
    const ids=selected.slice(start,start+50).map(event=>event.id);
-   result.push(...await loadAttendancePages(()=>supabase.from("attendance_records").select("event_id,person_id,is_present")
+   result.push(...await loadPagedRows(()=>supabase.from("attendance_records").select("event_id,person_id,is_present")
     .eq("organization_id",organizationId).in("event_id",ids).order("event_id").order("person_id")));
   }
   const report=summarizeAttendancePeriod(people,selected,result);
@@ -2904,7 +2904,7 @@ async function renderAttendance(){
   host.replaceChildren();
   let records;
   try{
-   records=await loadAttendancePages(()=>supabase.from("attendance_records").select("person_id,is_present")
+   records=await loadPagedRows(()=>supabase.from("attendance_records").select("person_id,is_present")
     .eq("organization_id",organizationId).eq("event_id",event.id).order("person_id"));
   }catch(error){
    if(request===requestNumber){summary.textContent="출석 현황을 불러오지 못했습니다.";moduleMsg(error.message);}
@@ -3207,31 +3207,122 @@ function moduleDate(value){return value?new Date(value+"T00:00:00").toLocaleDate
 function safeExternalUrl(value){
  try{const u=new URL(value);return ["http:","https:"].includes(u.protocol)?u.href:null;}catch{return null;}
 }
+const scheduleSurveyChoices=[["yes","참석 가능"],["no","참석 어려움"],["maybe","미정"]];
+
+function scheduleSurveyKoreaDate(){
+ return new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Seoul",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+}
+
+function openScheduleSurvey(schedule,root,organization){
+ const {dialog,content}=attendanceDialog("참석 가능 인원 조사","schedule-survey-dialog");
+ const deadline=schedule.attendance_survey_deadline||schedule.event_date;
+ const userId=currentUserId;
+ const canSeeTotals=["owner","admin","manager"].includes(organization.role);
+ const status=el("p",null,"message");
+ status.setAttribute("role","status");
+ const body=el("div");
+ content.append(el("h3",schedule.title),el("p","행사 "+schedule.event_date+" · 응답 마감 "+deadline+" (한국 시간)"),status,body);
+ root.append(dialog);
+ if(!openModuleDialog(dialog)){dialog.remove();return;}
+ const isCurrent=()=>dialog.open&&selectedOrg?.id===organization.id&&currentUserId===userId;
+ const responseQuery=()=>supabase.from("schedule_attendance_responses").select("user_id,response")
+  .eq("organization_id",organization.id).eq("schedule_id",schedule.id);
+
+ async function load(){
+  const responses=await loadPagedRows(()=> {
+   const query=responseQuery();
+   return (canSeeTotals?query:query.eq("user_id",userId)).order("user_id");
+  });
+  if(!isCurrent())return;
+  const mine=responses.find(row=>row.user_id===userId)?.response;
+  const choiceLabel=scheduleSurveyChoices.find(([value])=>value===mine)?.[1]||"미응답";
+  body.replaceChildren(el("p","내 응답 · "+choiceLabel));
+  if(canSeeTotals){
+   const counts=scheduleSurveyChoices.map(([value,label])=>label+" "+responses.filter(row=>row.response===value).length+"명");
+   body.append(el("p",counts.join(" · "),"attendance-summary"));
+  }
+  if(scheduleSurveyKoreaDate()>deadline){
+   body.append(el("p","응답이 마감되었습니다.","muted"));
+   return;
+  }
+  const actions=el("div",null,"module-tools");
+  actions.setAttribute("role","group");
+  actions.setAttribute("aria-label","나의 참석 가능 여부");
+  const buttons=scheduleSurveyChoices.map(([response,label])=>{
+   const button=act(label,mine===response?"button-primary":"button-ghost",async()=>{
+    if(!isCurrent()||button.disabled)return;
+    if(scheduleSurveyKoreaDate()>deadline){status.textContent="응답이 마감되었습니다.";return;}
+    for(const control of buttons)control.disabled=true;
+    status.textContent="응답을 저장하는 중…";
+    try{
+     const result=await supabase.from("schedule_attendance_responses").upsert({
+      organization_id:organization.id,schedule_id:schedule.id,user_id:userId,response,updated_at:new Date().toISOString()
+     },{onConflict:"organization_id,schedule_id,user_id"});
+     if(result.error)throw result.error;
+    }catch(error){
+     if(isCurrent())status.textContent="응답을 저장하지 못했습니다. 일정이 마감됐는지 확인하고 다시 시도해 주세요.";
+     return;
+    }finally{
+     for(const control of buttons)control.disabled=false;
+    }
+    if(!isCurrent())return;
+    status.textContent="응답을 저장했습니다.";
+    try{await load();}
+    catch(error){if(isCurrent())status.textContent="응답은 저장됐습니다. 조사 창을 다시 열면 최신 응답을 볼 수 있습니다.";}
+   });
+   button.setAttribute("aria-pressed",String(mine===response));
+   return button;
+  });
+  actions.append(...buttons);
+  body.append(actions);
+ }
+ status.textContent="응답을 불러오는 중…";
+ load().then(()=>{if(isCurrent())status.textContent="";}).catch(()=>{
+  if(isCurrent())status.textContent="응답을 불러오지 못했습니다. 조사 창을 다시 열어 주세요.";
+ });
+}
+
 async function renderSchedules(editId){
- const root=$("module-content");root.replaceChildren();
+ const root=$("module-content");const organization=selectedOrg;root.replaceChildren();
  const r=await supabase.from("organization_schedules").select("*").eq("organization_id",selectedOrg.id).order("event_date",{ascending:false});
- if(r.error)throw r.error;const items=r.data||[];
+ if(r.error)throw r.error;
+ if(selectedOrg?.id!==organization.id||activeModule!=="schedule")return;
+ const items=r.data||[];
  if(editId?canOperate("schedule","update"):canOperate("schedule","create")){
   const p=items.find(x=>x.id===editId),f=makeForm("schedule-form",p?"일정 수정":"일정 등록");
 
+  const surveyLabel=el("label","참석 가능 인원 조사","schedule-survey-toggle");
+  const surveyEnabled=el("input");surveyEnabled.type="checkbox";surveyEnabled.checked=!!p?.attendance_survey_enabled;
+  surveyLabel.prepend(surveyEnabled);
+  const surveyDeadline=makeField("응답 마감일 (선택)","s-survey-deadline","date",p?.attendance_survey_deadline||"");
+  const surveyNote=el("small","마감일을 비워 두면 행사 당일까지 응답할 수 있습니다.","muted");
+  const showDeadline=()=>{surveyDeadline.hidden=!surveyEnabled.checked;surveyNote.hidden=!surveyEnabled.checked;};
+  surveyEnabled.addEventListener("change",showDeadline);
+  showDeadline();
   f.prepend(
     makeField("일정명","s-title","text",p?.title,"예: 정기 모임"),
     makeField("날짜","s-date","date",p?.event_date||localToday()),
     makeField("시간 (선택)","s-time","time",p?.event_time||""),
     makeField("장소 (선택)","s-location","text",p?.location||"","장소 입력"),
-    makeTextArea("내용 (선택)","s-content",p?.content||"","일정 안내")
+    makeTextArea("내용 (선택)","s-content",p?.content||"","일정 안내"),surveyLabel,surveyDeadline,surveyNote
   );
   if(p)f.append(act("취소","button-ghost",()=>renderSchedules()));
-  f.addEventListener("submit",async e=>{e.preventDefault();const b=f.querySelector('[type="submit"]');setBusy(b,true,"저장 중…");try{
+  f.addEventListener("submit",async e=>{e.preventDefault();if(selectedOrg?.id!==organization.id||!canOperate("schedule",p?"update":"create"))return;const b=f.querySelector('[type="submit"]');setBusy(b,true,"저장 중…");try{
    const data={organization_id:selectedOrg.id,title:$("s-title").value.trim(),event_date:$("s-date").value,event_time:$("s-time").value||null,location:$("s-location").value.trim()||null,content:$("s-content").value.trim()||null,created_by:currentUserId,updated_at:new Date().toISOString()};
+   data.attendance_survey_enabled=surveyEnabled.checked;
+   data.attendance_survey_deadline=surveyEnabled.checked?surveyDeadline.querySelector("input").value||null:null;
+   if(data.attendance_survey_deadline&&data.attendance_survey_deadline>data.event_date)throw new Error("응답 마감일은 행사 날짜와 같거나 이전이어야 합니다.");
    if(!data.title||!data.event_date)throw new Error("일정명과 날짜를 입력해 주세요.");
    const q=p?await supabase.from("organization_schedules").update(data).eq("organization_id",selectedOrg.id).eq("id",p.id).select("id").single():await supabase.from("organization_schedules").insert(data).select("id").single();
    if(q.error)throw q.error;await sendOrganizationEventNotification("schedule",p?"일정 변경":"새 일정 등록",data.title+" · "+moduleDate(data.event_date),q.data.id);toast("일정이 저장되었습니다.");await renderSchedules();
   }catch(err){moduleMsg(err.message);}finally{setBusy(b,false);}});
   root.append(f);
  }
- const rows=items.map(p=>{const a=el("div",null,"module-actions");if(canOperate("schedule","update") || canOperate("schedule","delete")){if(canOperate("schedule","update"))a.append(act("수정","button-ghost",()=>renderSchedules(p.id)));if(canOperate("schedule","delete"))a.append(act("삭제","button-danger",async()=>{if(!confirm("이 일정을 삭제할까요?"))return;const q=await supabase.from("organization_schedules").delete().eq("organization_id",selectedOrg.id).eq("id",p.id);if(q.error)moduleMsg(q.error.message);else{toast("일정이 삭제되었습니다.");renderSchedules();}}));}
- return[moduleDate(p.event_date),p.event_time||"-",p.title,p.location||"-",p.content||"",a];});
+ const rows=items.map(p=>{const a=el("div",null,"module-actions");
+ const title=el("div",p.title,"schedule-title");
+ if(p.attendance_survey_enabled)title.append(act("참석 조사","button-primary",()=>openScheduleSurvey(p,root,organization)));
+ if(canOperate("schedule","update") || canOperate("schedule","delete")){if(canOperate("schedule","update"))a.append(act("수정","button-ghost",()=>renderSchedules(p.id)));if(canOperate("schedule","delete"))a.append(act("삭제","button-danger",async()=>{if(!confirm("이 일정을 삭제할까요?"))return;const q=await supabase.from("organization_schedules").delete().eq("organization_id",selectedOrg.id).eq("id",p.id);if(q.error)moduleMsg(q.error.message);else{toast("일정이 삭제되었습니다.");renderSchedules();}}));}
+ return[moduleDate(p.event_date),p.event_time||"-",title,p.location||"-",p.content||"",a];});
  const table=makeTable(["날짜","시간","일정","장소","내용","관리"],rows);table.querySelectorAll("tbody tr").forEach((tr,index)=>{if(items[index])tr.dataset.notificationTarget=items[index].id;});root.append(table);
 }
 async function renderNotices(editId){

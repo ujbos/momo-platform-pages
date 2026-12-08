@@ -1079,3 +1079,28 @@ input,select,textarea{font-size:16px}
   gap: 6px;
   margin: 0;
 }
+
+
+.module-form .schedule-survey-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-weight: 700;
+}
+
+.module-form .schedule-survey-toggle input {
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.schedule-title .button {
+  display: block;
+  margin-top: 6px;
+  min-height: 36px;
+  padding: 5px 10px;
+  white-space: nowrap;
+}
