@@ -1711,31 +1711,50 @@ function prepareMemberImport(rows,allPeople,organizationId){
 }
 async function renderPeople(editId){
  const root=$("module-content");root.replaceChildren();const people=await peopleList();
- root.append(el("p","회원 명단은 이 모임에만 저장됩니다.","muted"));
- if(editId?canOperate("members","update"):canOperate("members","create")){
-  const p=people.find(x=>x.id===editId),f=makeForm("person-form",p?"변경사항 저장":"회원 등록");
-  f.prepend(makeField("이름","p-name","text",p?.full_name,"회원 이름"));
-  f.prepend(makeField("전화번호","p-phone","tel",p?.phone,"010-0000-0000"));
-  f.prepend(makeSelect("회원등급","p-grade",[["정회원","정회원"],["운영진","운영진"],["명예회원","명예회원"]],p?.member_grade||"정회원"));
-  f.prepend(makeField("졸업 기수","p-cohort","number",p?.graduation_cohort,"예: 1"));
-  f.prepend(makeSelect("회비 납부 방식","p-plan",[["annual","연납"],["monthly","월납"],["exempt","회비 제외"]],p?.payment_plan||"annual"));
+ const organization=selectedOrg;
+ const canRegister=canManageOrg(organization);
+ const person=editId&&canOperate("members","update")?people.find(x=>x.id===editId):null;
+ const registrationPanel=canRegister&&!person?el("section",null,"custom-record-card"):null;
+ if(registrationPanel){
+  registrationPanel.id="member-registration-panel";
+  registrationPanel.hidden=true;
+  registrationPanel.append(el("h3","회원 등록"));
+ }
+ if(person||registrationPanel){
+  const p=person,f=makeForm("person-form",p?"변경사항 저장":"회원 등록");
+  f.prepend(
+   makeField("이름","p-name","text",p?.full_name,"회원 이름"),
+   makeField("전화번호","p-phone","tel",p?.phone,"010-0000-0000"),
+   makeField("졸업 기수","p-cohort","number",p?.graduation_cohort,"예: 1"),
+   makeSelect("회원등급","p-grade",[["정회원","정회원"],["운영진","운영진"],["명예회원","명예회원"]],p?.member_grade||"정회원"),
+   makeSelect("회비 납부 방식","p-plan",[["annual","연납"],["monthly","월납"],["exempt","회비 제외"]],p?.payment_plan||"annual")
+  );
   if(p)f.append(act("취소","button-ghost",()=>renderPeople()));
-  f.addEventListener("submit",async e=>{e.preventDefault();const b=f.querySelector('[type="submit"]');setBusy(b,true,"저장 중…");try{const data={organization_id:selectedOrg.id,full_name:$("p-name").value.trim(),phone:$("p-phone").value.trim()||null,member_grade:$("p-grade").value,graduation_cohort:$("p-cohort").value?Number($("p-cohort").value):null,payment_plan:$("p-plan").value,is_active:true,updated_at:new Date().toISOString()};if(!data.full_name)throw new Error("이름을 입력해 주세요.");const q=p?await supabase.from("organization_people").update(data).eq("organization_id",selectedOrg.id).eq("id",p.id):await supabase.from("organization_people").insert(data);if(q.error)throw q.error;toast(p?"회원 정보 수정 완료":"회원 등록 완료");await renderPeople();}catch(err){moduleMsg(err.message);}finally{setBusy(b,false);}});
-  root.append(f);
+  f.addEventListener("submit",async e=>{e.preventDefault();if(selectedOrg?.id!==organization.id||(!p&&!canManageOrg(selectedOrg)))return;const b=f.querySelector('[type="submit"]');setBusy(b,true,"저장 중…");try{const data={organization_id:selectedOrg.id,full_name:$("p-name").value.trim(),phone:$("p-phone").value.trim()||null,member_grade:$("p-grade").value,graduation_cohort:$("p-cohort").value?Number($("p-cohort").value):null,payment_plan:$("p-plan").value,is_active:true,updated_at:new Date().toISOString()};if(!data.full_name)throw new Error("이름을 입력해 주세요.");const q=p?await supabase.from("organization_people").update(data).eq("organization_id",selectedOrg.id).eq("id",p.id):await supabase.from("organization_people").insert(data);if(q.error)throw q.error;toast(p?"회원 정보 수정 완료":"회원 등록 완료");await renderPeople();}catch(err){moduleMsg(err.message);}finally{setBusy(b,false);}});
+  (registrationPanel||root).append(f);
  }
  const search=el("input");search.className="module-search";search.type="search";search.placeholder="이름 또는 전화번호 검색";search.setAttribute("aria-label","회원 이름 또는 전화번호 검색");const host=el("div");root.append(search);
  const tools=el("div",null,"module-tools");
  tools.append(act("회원 명단 엑셀용 CSV 다운로드","button-ghost",()=>downloadCsv("모모_회원명단.csv",["졸업기수","이름","전화번호","회원등급","회비방식"],people.map(p=>[p.graduation_cohort||"",p.full_name,p.phone||"",p.member_grade,p.payment_plan]))));
- if(canOperate("members","create")){
+ if(registrationPanel){
+  const register=act("회원 등록","button-primary",()=>{
+   registrationPanel.hidden=!registrationPanel.hidden;
+   register.setAttribute("aria-expanded",String(!registrationPanel.hidden));
+   if(!registrationPanel.hidden)$("p-name")?.focus();
+  });
+  register.setAttribute("aria-controls",registrationPanel.id);
+  register.setAttribute("aria-expanded","false");
+  tools.prepend(register);
+  const importTools=el("div",null,"module-tools");
   const fileInput=el("input");fileInput.type="file";fileInput.accept=".csv,text/csv";fileInput.hidden=true;
   const pick=act("회원 CSV 선택","button-ghost",()=>fileInput.click());
   const preview=el("section",null,"custom-record-card");
   preview.hidden=true;
-  tools.append(
+  importTools.append(
    act("회원 등록 양식 받기","button-ghost",()=>downloadCsv("모모_회원등록양식.csv",["졸업기수","이름","전화번호","회원등급","회비방식"],[])),
    pick,fileInput
   );
-  root.append(tools,preview);
+  registrationPanel.append(el("h3","CSV 일괄등록"),importTools,preview);
   fileInput.addEventListener("change",async()=>{
    const file=fileInput.files?.[0];if(!file)return;
    const organizationId=selectedOrg.id;
@@ -1765,7 +1784,7 @@ async function renderPeople(editId){
     }
     const cancel=act("취소","button-ghost",()=>{preview.hidden=true;preview.replaceChildren();});
     const save=act(valid.length+"명 등록","button-primary",async()=>{
-     if(selectedOrg?.id!==organizationId)return;
+     if(selectedOrg?.id!==organizationId||!canManageOrg(selectedOrg))return;
      setBusy(save,true,"등록 중…");
      pick.disabled=true;
      cancel.disabled=true;
@@ -1785,8 +1804,9 @@ async function renderPeople(editId){
    }catch(err){moduleMsg("회원 가져오기 실패: "+err.message);}
    finally{setBusy(pick,false);fileInput.value="";}
   });
- }else root.append(tools);
-
+ }
+ root.append(tools);
+ if(registrationPanel)root.append(registrationPanel);
  root.append(host);
  const paint=()=>{
   const term=search.value.trim().toLowerCase();
