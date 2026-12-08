@@ -1,0 +1,27 @@
+// Trusted built-in module registry.
+// Only reviewed handlers bundled with the MOMO application may execute.
+export const moduleRegistry = [
+  { key:"members", icon:"👥", name:"회원관리", description:"회원 명단과 회원등급 관리", category:"모임 기본", version:"1.0.0", publisher:"momo_core", entry:"members", permissions:["organization.read","members.read","members.manage"], dependencies:[], status:"approved", releaseNotes:["최초 등록 버전입니다."] },
+  { key:"dues", icon:"💳", name:"회비관리", description:"연납·월납 납부 현황", category:"회비·재정", version:"1.0.0", publisher:"momo_core", entry:"dues", permissions:["organization.read","members.read","module_records.read","module_records.write"], dependencies:["members"], status:"approved", releaseNotes:["최초 등록 버전입니다."] },
+  { key:"finance", icon:"📊", name:"재정관리", description:"수입·지출 및 결산", category:"회비·재정", version:"1.0.0", publisher:"momo_core", entry:"finance", permissions:["organization.read","finance.read","finance.write"], dependencies:["members"], status:"approved", releaseNotes:["최초 등록 버전입니다."] },
+  { key:"attendance", icon:"☑️", name:"출석관리", description:"행사별 참석 현황과 통계", category:"활동·스포츠", version:"1.0.0", publisher:"momo_core", entry:"attendance", permissions:["organization.read","members.read","module_records.read","module_records.write"], dependencies:["members"], status:"approved", releaseNotes:["최초 등록 버전입니다."] },
+  { key:"schedule", icon:"📅", name:"일정 및 경기", description:"모임 일정과 경기 관리", category:"소통", version:"1.0.0", publisher:"momo_core", entry:"schedule", permissions:["organization.read","module_records.read","module_records.write"], dependencies:[], status:"approved", releaseNotes:["최초 등록 버전입니다."] },
+  { key:"notices", icon:"📢", name:"공지사항", description:"모임 공지와 안내", category:"소통", version:"1.0.0", publisher:"momo_core", entry:"notices", permissions:["organization.read","module_records.read","module_records.write"], dependencies:[], status:"approved", releaseNotes:["최초 등록 버전입니다."] },
+  { key:"photos", icon:"📷", name:"사진첩", description:"사진 업로드와 공유", category:"자료·기록", version:"1.0.0", publisher:"momo_core", entry:"photos", permissions:["organization.read","files.read","files.write"], dependencies:["members"], status:"approved", releaseNotes:["최초 등록 버전입니다."] },
+  { key:"resources", icon:"📚", name:"자료실", description:"규정과 각종 자료", category:"자료·기록", version:"1.0.0", publisher:"momo_core", entry:"resources", permissions:["organization.read","files.read","files.write"], dependencies:[], status:"approved", releaseNotes:["최초 등록 버전입니다."] },
+  { key:"meals", icon:"🍚", name:"식사 참석", description:"식사 참석 인원 확인", category:"활동·스포츠", version:"1.0.0", publisher:"momo_core", entry:"meals", permissions:["organization.read","members.read","module_records.read","module_records.write"], dependencies:["members"], status:"approved", releaseNotes:["최초 등록 버전입니다."] },
+  { key:"tournament", icon:"🏆", name:"경기 대진표", description:"테니스·배드민턴·탁구 대진과 경기 결과", category:"활동·스포츠", version:"1.0.0", publisher:"momo_core", entry:"tournament", permissions:["organization.read","members.read","module_records.read","module_records.write"], dependencies:["members"], status:"approved", releaseNotes:["최초 등록 버전입니다."] },
+  { key:"offerings", icon:"🙏", name:"헌금관리", description:"십일조·주일헌금 등 종류별 납입 관리", category:"회비·재정", version:"1.0.0", publisher:"momo_core", entry:"offerings", permissions:["organization.read","sensitive_records.read","sensitive_records.write"], dependencies:["members"], status:"approved", releaseNotes:["최초 등록 버전입니다."] }
+];
+
+export const moduleInfo = Object.fromEntries(
+  moduleRegistry.map(module => [module.key, [module.icon, module.name, module.description]])
+);
+
+export const moduleCategories = Object.fromEntries(
+  moduleRegistry.map(module => [module.key, module.category])
+);
+
+export function getModuleByKey(key) {
+  return moduleRegistry.find(module => module.key === key) || null;
+}
