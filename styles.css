@@ -471,3 +471,137 @@ input,select,textarea{font-size:16px}
 .tournament-entry-fields > label {
   display: block;
 }
+
+/* Shared controls and workspace layout */
+:where(button, a, input, select, textarea, summary, [role="button"]):focus-visible {
+  outline: 3px solid #245889;
+  outline-offset: 3px;
+}
+
+.button-ghost {
+  background: #fff;
+  border-color: #a6b3c3;
+  color: #203b57;
+}
+
+.close-btn {
+  flex: 0 0 44px;
+  width: 44px;
+  min-height: 44px;
+  color: #233d59;
+}
+
+.workspace-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+}
+
+.workspace-head .workspace-title {
+  order: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.workspace-head > .role-pill {
+  margin-left: 0;
+  justify-self: start;
+}
+
+.workspace-quick-actions, .workspace-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.workspace-settings {
+  grid-column: 1 / -1;
+  max-width: 100%;
+}
+
+.workspace-settings:not(:has(button:not(.hidden))) {
+  display: none;
+}
+
+.workspace-settings summary {
+  cursor: pointer;
+  width: fit-content;
+  padding: 11px 12px;
+  min-height: 44px;
+  font-weight: 700;
+  color: #203b57;
+}
+
+.workspace-settings-actions {
+  margin-top: 6px;
+}
+
+.workspace-module-heading {
+  margin: 16px 0 12px;
+  font-size: 22px;
+}
+
+.dashboard-notifications {
+  margin-top: 20px;
+}
+
+@media (max-width: 760px) {
+  .auth-layout {
+    min-height: 0;
+    padding: 18px 0;
+  }
+
+  .hero {
+    padding: 0 0 14px;
+  }
+
+  .hero h1 {
+    font-size: clamp(26px, 7vw, 36px);
+    margin: 6px 0;
+  }
+
+  .hero p {
+    margin: 8px 0 0;
+    line-height: 1.55;
+  }
+
+  .workspace-head {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .workspace-head .workspace-title,
+  .workspace-quick-actions {
+    grid-column: 1 / -1;
+  }
+
+  .workspace-head > .role-pill {
+    grid-row: 1;
+    grid-column: 2;
+  }
+
+  #back-btn { justify-self: start; }
+
+  .workspace-title .org-logo {
+    width: 48px;
+    height: 48px;
+  }
+
+  .workspace-head #pending-join-alert,
+  .workspace-head #members-permissions-btn,
+  .public-org-card .button,
+  .notification-actions .button {
+    font-size: 14px;
+    min-height: 44px;
+  }
+
+  :is(.auth-card,.public-org-search,.dialog) :is(input:not([type="checkbox"]):not([type="radio"]),select,textarea) {
+    font-size: 16px;
+  }
+
+  .module-card p,
+  .dashboard-notification-copy strong {
+    font-size: 15px;
+  }
+}
