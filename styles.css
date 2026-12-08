@@ -1057,3 +1057,25 @@ input,select,textarea{font-size:16px}
 .attendance-event-teams p {
   margin: 8px 0;
 }
+
+
+.attendance-history-filter {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.attendance-history-filter label:first-child {
+  grid-column: 1 / -1;
+}
+
+.attendance-history-filter input,
+.attendance-share-dialog textarea {
+  width: 100%;
+  min-width: 0;
+}
+
+.attendance-event-history-row .module-tools {
+  gap: 6px;
+  margin: 0;
+}

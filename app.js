@@ -2497,6 +2497,53 @@ function groupAttendanceTeams(records,people,teamFor){
  return teamsByEvent;
 }
 
+function attendanceSummaryText(event,teams){
+ const rate=Math.round(event.present/event.count*100);
+ const lines=[
+  event.title,
+  "행사일 "+event.event_date,
+  "참석 "+event.present+"명 · 불참 "+(event.count-event.present)+"명 · 출석률 "+rate+"%"
+ ];
+ if(teams?.length){
+  lines.push("팀별 참석 인원 (현재 팀 배정)");
+  for(const [team,names] of teams)lines.push((team||"팀 미지정")+" "+names.length+"명");
+ }
+ return lines.join("\n");
+}
+
+function openAttendanceSummary(event,teams,root){
+ const {dialog,content}=attendanceDialog("출석 요약 공유","attendance-share-dialog");
+ const field=el("textarea");
+ field.value=attendanceSummaryText(event,teams);
+ field.readOnly=true;
+ field.rows=teams?.length?7:4;
+ field.setAttribute("aria-label","공유할 출석 요약");
+ const status=el("p",null,"message");
+ status.setAttribute("role","status");
+ const actions=el("div",null,"module-tools");
+ actions.append(act("요약 복사","button-ghost",async()=>{
+  try{
+   await navigator.clipboard.writeText(field.value);
+   status.textContent="복사했습니다. 카카오톡이나 밴드에 붙여넣으세요.";
+  }catch{
+   field.focus();
+   field.select();
+   status.textContent="선택된 내용을 길게 누르거나 키보드로 복사해 주세요.";
+  }
+ }));
+ if(typeof navigator.share==="function"){
+  actions.append(act("공유 앱 선택","button-primary",async()=>{
+   try{await navigator.share({text:field.value});}
+   catch(error){
+    if(error.name!=="AbortError")status.textContent="공유 창을 열 수 없습니다. ‘요약 복사’를 이용해 주세요.";
+   }
+  }));
+ }
+ content.append(field,actions,status);
+ root.append(dialog);
+ if(!openModuleDialog(dialog))dialog.remove();
+}
+
 function attendanceDialog(titleText,className){
  const dialog=el("dialog",null,"dialog attendance-entry-dialog "+className);
  const title=el("h2",titleText);
@@ -2561,44 +2608,58 @@ async function renderAttendance(){
    content.replaceChildren(el("p",scope,"muted"));
    const items=historyView?report.events:report[mode];
    if(!items.length){content.append(el("p","조회할 출석 기록이 없습니다.","muted"));return;}
+   let visibleItems=items;
+   let exportScope=scope;
    const downloadStatus=el("p",null,"message");
    downloadStatus.setAttribute("role","status");
    const exportButton=excelDownloadButton("엑셀 다운로드",()=>{
     downloadStatus.textContent="";
+    if(!visibleItems.length)throw new Error("다운로드할 행사가 없습니다.");
     const headers=historyView
      ?["행사일","행사명","기록 상태","기록 인원","참석 인원","불참 인원","출석률(%)"]
      :["순위","회원","참석 횟수","기록 횟수","출석률(%)"];
     const rows=historyView
-     ?items.map(event=>[event.event_date,event.title,event.count?"저장됨":"미저장",event.count,event.present,event.count-event.present,event.count?Math.round(event.present/event.count*100):""])
-     :items.map(member=>[member.position,member.name,member.present,member.count,member.rate]);
+     ?visibleItems.map(event=>[event.event_date,event.title,event.count?"저장됨":"미저장",event.count,event.present,event.count-event.present,event.count?Math.round(event.present/event.count*100):""])
+     :visibleItems.map(member=>[member.position,member.name,member.present,member.count,member.rate]);
     const suffix=historyView?"전체":settings.period_start+"_"+settings.period_end;
-    const criteria=[["구분",title],["조회 범위",scope]];
+    const criteria=[["구분",title],["조회 범위",exportScope]];
     const extraSheets=[{name:"조회 기준",rows:criteria}];
     if(historyView&&report.teamsByEvent?.size){
-     const teamRows=items.flatMap(event=>(report.teamsByEvent.get(event.id)||[]).map(([team,names])=>[
+     const teamRows=visibleItems.flatMap(event=>(report.teamsByEvent.get(event.id)||[]).map(([team,names])=>[
       event.event_date,event.title,team||"팀 미지정",names.length,names.join(", ")
      ]));
-     extraSheets.unshift({name:"팀별 참석자",rows:[["행사일","행사명","팀","참석 인원","참석자"],...teamRows]});
-     criteria.push(["팀 배정 기준","현재 팀 배정"]);
+     if(teamRows.length)extraSheets.unshift({name:"팀별 참석자",rows:[["행사일","행사명","팀","참석 인원","참석자"],...teamRows]});
+     if(teamRows.length)criteria.push(["팀 배정 기준","현재 팀 배정"]);
     }
     return downloadExcel("모모_"+title.replaceAll(" ","_")+"_"+suffix+".xlsx",headers,rows,{sheetName:title,extraSheets});
    },error=>{downloadStatus.textContent=error;});
    const exportActions=el("div",null,"module-tools");
    exportActions.append(exportButton);
-   content.append(exportActions,downloadStatus);
    const list=el("ul",null,"attendance-period-list");
-   if(mode==="history"){
+   if(historyView){
+    const filter=el("div",null,"attendance-history-filter");
+    const search=makeField("행사명 검색","attendance-history-search","search","","예: 정기 운동");
+    const from=makeField("시작일","attendance-history-from","date","");
+    const to=makeField("종료일","attendance-history-to","date","");
+    filter.append(search,from,to);
+    const resultStatus=el("p",null,"muted");
+    resultStatus.setAttribute("role","status");
+    content.append(filter,resultStatus,exportActions,downloadStatus);
+    const eventRows=new Map();
     for(const event of items){
      const row=el("li");
      const info=el("div");
      const rate=event.count?"참석 "+event.present+"/"+event.count+"명 · "+Math.round(event.present/event.count*100)+"%":"미저장";
      info.append(el("strong",event.title),el("small",event.event_date+" · "+rate));
-     row.append(info,act("명단 보기","button-ghost",()=>{
+     const teams=report.teamsByEvent?.get(event.id);
+     const actions=el("div",null,"module-tools");
+     actions.append(act("명단 보기","button-ghost",()=>{
       if(selectEvent(event.id))closeModuleDialog(dialog);
      }));
-     const teams=report.teamsByEvent?.get(event.id);
+     if(event.count)actions.append(act("요약 공유","button-ghost",()=>openAttendanceSummary(event,teams,root)));
+     row.classList.add("attendance-event-history-row");
+     row.append(info,actions);
      if(teams?.length){
-      row.classList.add("attendance-event-history-row");
       const details=el("details",null,"attendance-event-teams");
       const teamList=el("div");
       details.append(el("summary","팀별 참석자"),teamList);
@@ -2614,9 +2675,30 @@ async function renderAttendance(){
       });
       row.append(details);
      }
-     list.append(row);
+     eventRows.set(event.id,row);
     }
+    const searchInput=search.querySelector("input");
+    const fromInput=from.querySelector("input");
+    const toInput=to.querySelector("input");
+    const applyFilters=()=>{
+     const term=searchInput.value.trim().toLocaleLowerCase("ko");
+     const start=fromInput.value;
+     const end=toInput.value;
+     const invalid=start&&end&&start>end;
+     visibleItems=invalid?[]:items.filter(event=>
+      (!term||event.title.toLocaleLowerCase("ko").includes(term))&&
+      (!start||event.event_date>=start)&&(!end||event.event_date<=end));
+     exportScope=(start||end)?(start||"시작일 미지정")+" ~ "+(end||"종료일 미지정"):scope;
+     if(term)exportScope+=" · 행사명 검색: "+searchInput.value.trim();
+     exportButton.disabled=!visibleItems.length;
+     resultStatus.textContent=invalid?"종료일은 시작일과 같거나 이후여야 합니다.":visibleItems.length?
+      visibleItems.length+"개 행사":"검색 조건에 맞는 행사가 없습니다.";
+     list.replaceChildren(...visibleItems.map(event=>eventRows.get(event.id)));
+    };
+    for(const input of [searchInput,fromInput,toInput])input.addEventListener("input",applyFilters);
+    applyFilters();
    }else{
+    content.append(exportActions,downloadStatus);
     content.append(el("p","회원별로 저장된 행사 기록 중 참석한 비율입니다. 출석률이 같으면 공동 순위로 표시합니다.","muted"));
     for(const item of items){
      const row=el("li");
