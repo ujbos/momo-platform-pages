@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111827">
+<title>모모 VAPID 키 생성기</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,-apple-system,"Noto Sans KR",sans-serif;background:#0b1020;color:#f8fafc}
+*{box-sizing:border-box}body{margin:0;padding:20px 14px 40px}.wrap{max-width:620px;margin:auto}
+header,.card{background:#151d30;border:1px solid #334155;border-radius:16px;padding:20px;margin-bottom:14px}
+h1{font-size:23px;margin:0 0 8px}h2{font-size:17px;margin:0 0 12px}.muted{color:#cbd5e1;line-height:1.6;font-size:14px}
+label{display:block;font-size:14px;font-weight:700;margin:16px 0 7px}
+input,textarea,button{font:inherit;width:100%;border-radius:10px}
+input,textarea{background:#0b1222;color:white;border:1px solid #475569;padding:12px}
+textarea{min-height:82px;resize:vertical;overflow-wrap:anywhere}
+button{border:0;padding:13px;font-weight:800;background:#eabf57;color:#171717;margin-top:10px}
+button.secondary{background:#334155;color:white}
+button:disabled{opacity:.5}
+.keyrow{display:grid;grid-template-columns:1fr 104px;gap:8px;align-items:stretch}
+.keyrow button{margin:0}
+.notice{border-left:4px solid #eabf57;padding:10px 12px;background:#272337;border-radius:8px;margin:12px 0}
+.status{min-height:24px;color:#86efac;font-size:14px;margin-top:8px}
+small{color:#cbd5e1}
+@media(max-width:380px){body{padding:12px 9px}.card,header{padding:15px}.keyrow{grid-template-columns:1fr 88px}button{padding:11px}}
+</style>
+</head>
+<body>
+<main class="wrap">
+<header>
+<h1>모모 웹 푸시 키 생성기</h1>
+<p class="muted">휴대폰 브라우저 안에서 VAPID 키를 생성합니다. 키는 외부 서버로 전송되거나 저장되지 않습니다.</p>
+<div class="notice">개인 키는 비밀번호처럼 취급하세요. 채팅·카카오톡·GitHub에 공유하지 말고 Supabase Secrets에만 입력하세요.</div>
+</header>
+<section class="card">
+<h2>1. 운영자 연락처</h2>
+<label for="subject">VAPID_SUBJECT</label>
+<input id="subject" type="email" inputmode="email" autocomplete="email" placeholder="운영자 이메일 주소">
+<small>실제로 연락 가능한 이메일 주소를 입력하세요. 자동으로 mailto: 형식으로 저장됩니다.</small>
+<button id="generate">안전하게 키 생성하기</button>
+<div id="status" class="status" role="status" aria-live="polite"></div>
+</section>
+<section class="card" id="results" hidden>
+<h2>2. Supabase에 등록할 값</h2>
+<label for="publicKey">VAPID_PUBLIC_KEY (공개 키)</label>
+<div class="keyrow"><textarea id="publicKey" readonly></textarea><button class="secondary" data-copy="publicKey">복사</button></div>
+<label for="privateKey">VAPID_PRIVATE_KEY (개인 키)</label>
+<div class="keyrow"><textarea id="privateKey" readonly></textarea><button class="secondary" data-copy="privateKey">복사</button></div>
+<label for="subjectValue">VAPID_SUBJECT</label>
+<div class="keyrow"><textarea id="subjectValue" readonly></textarea><button class="secondary" data-copy="subjectValue">복사</button></div>
+<div class="notice">이 화면을 닫으면 키를 다시 볼 수 없습니다. 안전한 곳에 등록할 때까지 이 화면을 유지하세요. 다른 사람에게 화면을 보여주거나 캡처하지 마세요.</div>
+<button id="clear" class="secondary">키 지우기</button>
+</section>
+<section class="card">
+<h2>3. Supabase 등록</h2>
+<p class="muted">Supabase 프로젝트의 Edge Function Secrets 화면에서 아래 이름으로 각각 등록한 뒤 저장하세요.</p>
+<p><strong>VAPID_PUBLIC_KEY</strong><br><strong>VAPID_PRIVATE_KEY</strong><br><strong>VAPID_SUBJECT</strong></p>
+<a href="https://supabase.com/dashboard/project/oxnzwlkcurqrralspvss/functions/secrets" target="_blank" rel="noopener" style="color:#facc15">Supabase Secrets 열기 ↗</a>
+<p class="muted">이 생성기는 키를 저장하지 않습니다. Supabase에 등록하기 전 페이지를 새로고침하거나 닫으면 다시 생성해야 합니다.</p>
+</section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const toBase64Url=bytes=>{let binary="";for(const b of bytes)binary+=String.fromCharCode(b);return btoa(binary).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"")};
+$("generate").addEventListener("click",async()=>{
+  const email=$("subject").value.trim();
+  if(!email||!/^\S+@\S+\.\S+$/.test(email)){ $("status").textContent="운영자 이메일 주소를 정확히 입력해 주세요.";return; }
+  if(!window.isSecureContext||!crypto?.subtle){$("status").textContent="보안 연결(HTTPS)을 지원하는 최신 브라우저에서 열어 주세요.";return;}
+  $("generate").disabled=true;$("status").textContent="휴대폰 안에서 키를 생성하고 있습니다…";
+  try{
+    const pair=await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
+    const publicBytes=new Uint8Array(await crypto.subtle.exportKey("raw",pair.publicKey));
+    const privateJwk=await crypto.subtle.exportKey("jwk",pair.privateKey);
+    const privateBytes=Uint8Array.from(atob(privateJwk.d.replace(/-/g,"+").replace(/_/g,"/")+"==".slice((privateJwk.d.length+2)%4)),c=>c.charCodeAt(0));
+    if(publicBytes.length!==65||privateBytes.length!==32)throw new Error("키 길이 검증에 실패했습니다.");
+    $("publicKey").value=toBase64Url(publicBytes);
+    $("privateKey").value=privateJwk.d;
+    $("subjectValue").value="mailto:"+email;
+    $("results").hidden=false;$("status").textContent="키 생성 완료. 개인 키를 안전하게 Supabase에 등록하세요.";
+    $("results").scrollIntoView({behavior:"smooth",block:"start"});
+  }catch(e){$("status").textContent="키 생성에 실패했습니다: "+(e?.message||"브라우저 지원을 확인해 주세요.");}
+  finally{$("generate").disabled=false;}
+});
+document.querySelectorAll("[data-copy]").forEach(button=>button.addEventListener("click",async()=>{
+  const field=$(button.dataset.copy);
+  try{await navigator.clipboard.writeText(field.value);button.textContent="복사됨";setTimeout(()=>button.textContent="복사",1600);}
+  catch{field.focus();field.select();$("status").textContent="값을 선택했습니다. 길게 눌러 복사해 주세요.";}
+}));
+$("clear").addEventListener("click",()=>{
+  $("publicKey").value="";$("privateKey").value="";$("subjectValue").value="";
+  $("results").hidden=true;$("status").textContent="화면의 키를 지웠습니다.";
+});
+</script>
+</body>
+</html>
