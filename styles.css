@@ -676,3 +676,20 @@ input,select,textarea{font-size:16px}
     padding-inline: 12px;
   }
 }
+
+@media (max-width: 680px) {
+  .member-management-dialog {
+    inset: 12px 0 auto;
+    margin: 0 auto;
+    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
+
+  .member-management-dialog #person-form input,
+  .member-management-dialog #person-form select {
+    font-size: 16px;
+    scroll-margin-block: 12px;
+  }
+}
