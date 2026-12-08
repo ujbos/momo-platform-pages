@@ -694,22 +694,68 @@ input,select,textarea{font-size:16px}
   }
 }
 
-@media (max-width: 680px) {
-  .dues-list td[data-member-label="납부 확인"] {
-    grid-column: 1 / -1;
-  }
+.dues-view-switch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 12px;
+}
 
-  .dues-list .dues-controls {
-    max-width: none;
-    gap: 6px;
-  }
+.dues-view-switch .button {
+  flex: 1 1 auto;
+  padding-inline: 9px;
+  min-height: 44px;
+}
 
-  .dues-list .dues-controls label {
-    gap: 6px;
-    min-height: 44px;
-    padding: 0 8px;
-    border: 1px solid #dce4ed;
-    border-radius: 8px;
-    font-size: 14px;
+.dues-view-switch .button[aria-pressed="true"] {
+  background: #174675;
+  border-color: #174675;
+  color: #fff;
+}
+
+.dues-member-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+}
+
+.dues-member-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  padding: 3px 9px;
+  border-bottom: 1px solid #e0e6ee;
+  overflow-wrap: anywhere;
+}
+
+.dues-member-row .dues-controls label {
+  min-height: 38px;
+  padding: 0 4px;
+  gap: 5px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.dues-annual-list .dues-controls {
+  flex-shrink: 0;
+}
+
+.dues-monthly-list .dues-member-row {
+  display: grid;
+  padding-block: 8px;
+}
+
+.dues-monthly-list .dues-controls {
+  display: grid;
+  grid-template-columns: repeat(4,minmax(0,1fr));
+  gap: 3px;
+  max-width: none;
+}
+
+@media (max-width: 360px) {
+  .dues-monthly-list .dues-controls {
+    grid-template-columns: repeat(3,minmax(0,1fr));
   }
 }
