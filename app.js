@@ -2025,14 +2025,54 @@ async function renderDues(){
 function escapeReportText(value){
  return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 }
-async function renderFinance(editId){
- const root=$("module-content");root.replaceChildren();
- const r=await supabase.from("finance_transactions").select("id,transaction_date,transaction_type,category,amount,description,receipt_path").eq("organization_id",selectedOrg.id).order("transaction_date",{ascending:false});
- if(r.error)throw r.error;
- const items=r.data||[];
+function calculateFinanceBalance(opening,transactions,today){
+ const startingAmount=Number(opening?.amount??0);
+ return transactions.reduce((balance,transaction)=>{
+  if(transaction.transaction_date>today || (opening && transaction.transaction_date<=opening.effective_date))return balance;
+  const amount=Number(transaction.amount);
+  return transaction.transaction_type==="income"?balance+amount:balance-amount;
+ },startingAmount);
+}
+
+async function loadFinanceTransactions(organizationId){
+ const items=[];
+ const pageSize=500;
+ for(let from=0;;from+=pageSize){
+  const result=await supabase.from("finance_transactions")
+   .select("id,transaction_date,transaction_type,category,amount,description,receipt_path")
+   .eq("organization_id",organizationId)
+   .order("transaction_date",{ascending:false}).order("id")
+   .range(from,from+pageSize-1);
+  if(result.error)throw result.error;
+  items.push(...result.data);
+  if(result.data.length<pageSize)return items;
+ }
+}
+
+async function renderFinance(selectedPeriod={}){
+ const root=$("module-content");
+ const organization=selectedOrg;
+ const today=localToday();
+ root.replaceChildren();
+ const [items,openingResult]=await Promise.all([
+  loadFinanceTransactions(organization.id),
+  supabase.from("finance_opening_balances").select("effective_date,amount")
+   .eq("organization_id",organization.id).lte("effective_date",today)
+   .order("effective_date",{ascending:false}).order("created_at",{ascending:false}).order("id",{ascending:false})
+   .limit(1).maybeSingle()
+ ]);
+ if(selectedOrg?.id!==organization.id)return;
+ const opening=openingResult.data;
+ const balance=el("section",null,"finance-current-balance");
+ balance.setAttribute("aria-label","현재 잔액");
+ balance.append(el("span","현재 잔액"),el("strong",openingResult.error?"조회할 수 없음":money(calculateFinanceBalance(opening,items,today))));
+ if(!openingResult.error){
+  balance.append(el("small",opening?"기준 잔액 "+money(opening.amount)+" · "+opening.effective_date:"등록된 거래 기준"));
+ }
+ root.append(balance);
  const filter=el("div",null,"finance-filter");
- filter.append(makeField("시작일","finance-from","date",""),makeField("종료일","finance-to","date",""));
- const apply=act("기간 조회","button-primary",()=>{const from=$("finance-from").value,to=$("finance-to").value;if(from&&to&&from>to)return moduleMsg("시작일은 종료일보다 늦을 수 없습니다.");renderReport(from,to);});
+ filter.append(makeField("시작일","finance-from","date",selectedPeriod.from||""),makeField("종료일","finance-to","date",selectedPeriod.to||""));
+ const apply=act("기간 조회","button-primary",()=>{const from=$("finance-from").value,to=$("finance-to").value;if(from&&to&&from>to)return moduleMsg("시작일은 종료일보다 늦을 수 없습니다.");moduleMsg("");renderReport(from,to).catch(error=>moduleMsg(error.message));});
  filter.append(apply);
  const filterPanel=el("details",null,"finance-secondary");
  filterPanel.append(el("summary","기간 선택"),filter);
@@ -2044,12 +2084,24 @@ async function renderFinance(editId){
  const exportPanel=el("details",null,"finance-secondary");
  exportPanel.append(el("summary","다운로드·인쇄"),actionHost);
  root.append(summary);
- const p=editId&&canOperate("finance","update")?items.find(x=>x.id===editId):null;
- if(p||canOperate("finance","create")){
-  const formPanel=el("details",null,"finance-entry");
-  formPanel.open=!!p;
+ if(canOperate("finance","create")){
+  root.append(act("＋ 새 거래 등록","button-primary",()=>openFinanceEntry().catch(error=>moduleMsg(error.message))));
+ }
+ async function openFinanceEntry(p){
+  if(!canOperate("finance",p?"update":"create")||root.querySelector(".finance-entry-dialog"))return;
+  const dialog=el("dialog",null,"dialog finance-entry-dialog");
+  const title=el("h2",p?"거래 수정":"새 거래 등록");
+  title.id="finance-entry-title";
+  dialog.setAttribute("aria-labelledby",title.id);
+  const close=act("닫기","button-ghost",()=>dialog.close());
+  const heading=el("div",null,"dialog-head");
+  heading.append(title,close);
+  const message=el("p",null,"message");
+  message.setAttribute("role","status");
   const f=makeForm("finance-form",p?"변경사항 저장":"거래 등록");
-  formPanel.append(el("summary",p?"거래 수정":"＋ 새 거래 등록"),f);
+  dialog.append(heading,message,f);
+  dialog.addEventListener("close",()=>dialog.remove());
+  root.append(dialog);
   f.prepend(
    makeField("날짜","f-date","date",p?.transaction_date||localToday()),
    makeSelect("구분","f-type",[["income","수입"],["expense","지출"]],p?.transaction_type||"income"),
@@ -2063,35 +2115,42 @@ async function renderFinance(editId){
    const oldReceipt=await supabase.storage.from("momo-receipts").createSignedUrl(p.receipt_path,3600);
    if(!oldReceipt.error){const link=el("a","기존 증빙 보기");link.href=oldReceipt.data.signedUrl;link.target="_blank";link.rel="noopener noreferrer";link.className="receipt-link";f.append(link);}
   }
-  if(p)f.append(act("취소","button-ghost",()=>renderFinance()));
+  dialog.addEventListener("cancel",e=>{if(close.disabled)e.preventDefault();});
   f.addEventListener("submit",async e=>{
-   e.preventDefault();const btn=f.querySelector('[type="submit"]');setBusy(btn,true,"저장 중…");
+   e.preventDefault();
+   if(selectedOrg?.id!==organization.id)return;
+   const btn=f.querySelector('[type="submit"]');
+   setBusy(btn,true,"저장 중…");
+   close.disabled=true;
+   message.textContent="";
    let uploadedPath=null;
    try{
-    const data={organization_id:selectedOrg.id,transaction_date:$("f-date").value,transaction_type:$("f-type").value,category:$("f-category").value.trim(),amount:Number($("f-amount").value),description:$("f-desc").value.trim()||null,created_by:currentUserId,receipt_path:p?.receipt_path||null};
+    const data={organization_id:organization.id,transaction_date:$("f-date").value,transaction_type:$("f-type").value,category:$("f-category").value.trim(),amount:Number($("f-amount").value),description:$("f-desc").value.trim()||null,created_by:currentUserId,receipt_path:p?.receipt_path||null};
     if(!data.transaction_date||!data.category||!Number.isFinite(data.amount)||data.amount<=0)throw new Error("날짜, 항목, 0보다 큰 금액을 확인해 주세요.");
     const file=receiptInput.files?.[0];
     if(file){
      if(!["application/pdf","image/jpeg","image/png","image/webp"].includes(file.type)||file.size>10*1024*1024)throw new Error("PDF/JPG/PNG/WEBP 형식의 10MB 이하 파일만 첨부할 수 있습니다.");
      const ext=file.type==="application/pdf"?"pdf":file.type==="image/jpeg"?"jpg":file.type.split("/")[1];
-     uploadedPath=selectedOrg.id+"/"+crypto.randomUUID()+"."+ext;
+     uploadedPath=organization.id+"/"+crypto.randomUUID()+"."+ext;
      const up=await supabase.storage.from("momo-receipts").upload(uploadedPath,file,{upsert:false,contentType:file.type});
      if(up.error)throw up.error;
      data.receipt_path=uploadedPath;
     }
-    const q=p?await supabase.from("finance_transactions").update(data).eq("organization_id",selectedOrg.id).eq("id",p.id):await supabase.from("finance_transactions").insert(data);
+    const q=p?await supabase.from("finance_transactions").update(data).eq("organization_id",organization.id).eq("id",p.id):await supabase.from("finance_transactions").insert(data);
     if(q.error)throw q.error;
     if(p?.receipt_path&&uploadedPath&&p.receipt_path!==uploadedPath){
      const rm=await supabase.storage.from("momo-receipts").remove([p.receipt_path]);if(rm.error)console.warn("이전 증빙 파일 정리 실패",rm.error.message);
     }
     uploadedPath=null;
-    toast("재정 거래 저장 완료");await renderFinance();
+    dialog.close();
+    toast("재정 거래 저장 완료");
+    await renderFinance({from:$("finance-from").value,to:$("finance-to").value}).catch(error=>moduleMsg(error.message));
    }catch(e){
     if(uploadedPath){const rm=await supabase.storage.from("momo-receipts").remove([uploadedPath]);if(rm.error)console.warn("업로드 파일 정리 실패",rm.error.message);}
-    moduleMsg(e.message);
-   }finally{setBusy(btn,false);}
+    message.textContent=e.message;
+   }finally{setBusy(btn,false);close.disabled=false;}
   });
-  root.append(formPanel);
+  dialog.showModal();
  }
  root.append(filterPanel,tableHost,exportPanel);
  async function renderReport(from="",to=""){
@@ -2104,7 +2163,7 @@ async function renderFinance(editId){
   const rows=await Promise.all(filtered.map(async p=>{
    const actions=el("div",null,"module-actions");
    if(canOperate("finance","update") || canOperate("finance","delete")){
-    if(canOperate("finance","update"))actions.append(act("수정","button-ghost",()=>renderFinance(p.id)));
+    if(canOperate("finance","update"))actions.append(act("수정","button-ghost",()=>openFinanceEntry(p).catch(error=>moduleMsg(error.message))));
     if(canOperate("finance","delete"))actions.append(act("삭제","button-danger",async()=>{
      if(!confirm("이 거래를 삭제할까요?"))return;
      const q=await supabase.from("finance_transactions").delete().eq("organization_id",selectedOrg.id).eq("id",p.id);
@@ -2147,7 +2206,7 @@ async function renderFinance(editId){
    })
   );
  }
- await renderReport();
+ await renderReport(selectedPeriod.from,selectedPeriod.to);
 }
 async function renderAttendance(){
  const root=$("module-content");root.replaceChildren();if(canOperate("attendance","create")){const f=makeForm("event-form","행사 만들기");f.prepend(makeField("행사 날짜","a-date","date",new Date().toISOString().slice(0,10)));f.prepend(makeField("행사명","a-title","text","","예: 정기 운동"));f.prepend(makeField("내용","a-desc","text","","선택 입력"));f.addEventListener("submit",async e=>{e.preventDefault();const b=f.querySelector('[type="submit"]');setBusy(b,true,"생성 중…");try{const data={organization_id:selectedOrg.id,event_date:$("a-date").value,title:$("a-title").value.trim(),description:$("a-desc").value.trim()||null,created_by:currentUserId};if(!data.title||!data.event_date)throw new Error("행사 날짜와 이름을 입력해 주세요.");const q=await supabase.from("attendance_events").insert(data).select("id").single();if(q.error)throw q.error;activeAttendanceEvent=q.data.id;toast("행사 생성 완료");renderAttendance();}catch(e){moduleMsg(e.message);}finally{setBusy(b,false);}});root.append(f);}
