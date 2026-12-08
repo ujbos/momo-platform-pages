@@ -2077,6 +2077,7 @@ async function renderFinance(selectedPeriod={}){
  const filterPanel=el("details",null,"finance-secondary");
  filterPanel.append(el("summary","기간 선택"),filter);
  let filtered=items;
+ let activeType=selectedPeriod.type==="expense"?"expense":"income";
  const summary=el("div",null,"finance-summary");
  const tableHost=el("div");
  const actionHost=el("div",null,"module-tools");
@@ -2143,7 +2144,7 @@ async function renderFinance(selectedPeriod={}){
     uploadedPath=null;
     dialog.close();
     toast("재정 거래 저장 완료");
-    await renderFinance({from:$("finance-from").value,to:$("finance-to").value}).catch(error=>moduleMsg(error.message));
+    await renderFinance({from:$("finance-from").value,to:$("finance-to").value,type:activeType}).catch(error=>moduleMsg(error.message));
    }catch(e){
     if(uploadedPath){const rm=await supabase.storage.from("momo-receipts").remove([uploadedPath]);if(rm.error)console.warn("업로드 파일 정리 실패",rm.error.message);}
     message.textContent=e.message;
@@ -2189,7 +2190,7 @@ async function renderFinance(selectedPeriod={}){
      }
      dialog.close();
      toast("거래 삭제 완료");
-     await renderFinance({from:$("finance-from").value,to:$("finance-to").value}).catch(error=>moduleMsg(error.message));
+     await renderFinance({from:$("finance-from").value,to:$("finance-to").value,type:activeType}).catch(error=>moduleMsg(error.message));
     }catch(error){status.textContent=error.message;}
     finally{setBusy(remove,false);}
    });
@@ -2221,21 +2222,43 @@ async function renderFinance(selectedPeriod={}){
   const out=filtered.filter(x=>x.transaction_type==="expense").reduce((s,x)=>s+Number(x.amount),0);
   summary.replaceChildren();
   [["총 수입",money(inc)],["총 지출",money(out)],["순수지",money(inc-out)]].forEach(a=>{const d=el("div");d.append(el("small",a[0]),el("strong",a[1]));summary.append(d);});
-  if(filtered.length){
+  const groups=[
+   {key:"income",title:"수입",total:inc,rows:filtered.filter(row=>row.transaction_type==="income")},
+   {key:"expense",title:"지출",total:out,rows:filtered.filter(row=>row.transaction_type==="expense")}
+  ];
+  const navigation=el("div",null,"finance-type-switch");
+  navigation.setAttribute("role","group");
+  navigation.setAttribute("aria-label","수입·지출 보기");
+  const panel=el("section");
+  const buttons=new Map();
+  function showType(group){
+   activeType=group.key;
+   panel.setAttribute("aria-label",group.title+" 거래 목록");
+   for(const [key,button] of buttons)button.setAttribute("aria-pressed",String(key===activeType));
+   if(!group.rows.length){
+    panel.replaceChildren(el("p","이 기간에 등록된 "+group.title+"이 없습니다.","muted"));
+    return;
+   }
    const list=el("ul",null,"finance-transaction-list");
-   for(const transaction of filtered){
-    const income=transaction.transaction_type==="income";
+   for(const transaction of group.rows){
     const row=el("li");
     const button=act(null,"finance-transaction-button",()=>openTransaction(transaction));
     const info=el("span",null,"finance-transaction-info");
-    info.append(el("strong",transaction.category),el("small",transaction.transaction_date+" · "+(income?"수입":"지출")));
-    const amount=el("span",money(transaction.amount),"finance-transaction-amount");
-    button.append(info,amount);
+    info.append(el("strong",transaction.category),el("small",transaction.transaction_date));
+    button.append(info,el("span",money(transaction.amount),"finance-transaction-amount"));
     row.append(button);
     list.append(row);
    }
-   tableHost.replaceChildren(list);
-  }else tableHost.replaceChildren(el("p","이 기간에 등록된 거래가 없습니다.","muted"));
+   panel.replaceChildren(list);
+  }
+  for(const group of groups){
+   const button=act(null,"button-ghost",()=>showType(group));
+   button.append(el("strong",group.title),el("span",group.rows.length+"건 · "+money(group.total)));
+   buttons.set(group.key,button);
+   navigation.append(button);
+  }
+  showType(groups.find(group=>group.key===activeType));
+  tableHost.replaceChildren(navigation,panel);
   actionHost.replaceChildren(
    act("재정 거래 CSV 다운로드","button-ghost",()=>downloadCsv("모모_재정거래.csv",["날짜","구분","항목","금액","내용"],filtered.map(p=>[p.transaction_date,p.transaction_type==="income"?"수입":"지출",p.category,p.amount,p.description||""]))),
    act("기간별 결산 PDF 인쇄","button-primary",()=>{
