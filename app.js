@@ -3282,6 +3282,34 @@ function openScheduleSurvey(schedule,root,organization){
  });
 }
 
+function scheduleDatePlan(start,repeat,end){
+ if(!start)throw new Error("첫 일정 날짜를 입력해 주세요.");
+ if(repeat==="once")return [start];
+ if(!end||end<start)throw new Error("반복 종료일을 첫 일정 날짜와 같거나 이후로 선택해 주세요.");
+ const [year,month,day]=start.split("-").map(Number);
+ const dates=[];
+ for(let index=0;index<=52;index++){
+  let next;
+  if(repeat==="monthly"){
+   const lastDay=new Date(Date.UTC(year,month+index,0)).getUTCDate();
+   next=new Date(Date.UTC(year,month-1+index,Math.min(day,lastDay)));
+  }else{
+   next=new Date(Date.UTC(year,month-1,day+index*(repeat==="biweekly"?14:7)));
+  }
+  const value=next.toISOString().slice(0,10);
+  if(value>end)return dates;
+  if(index===52)throw new Error("한 번에 최대 52개 일정을 등록할 수 있습니다. 반복 종료일을 앞당겨 주세요.");
+  dates.push(value);
+ }
+ return dates;
+}
+
+function scheduleDeadlineForDate(firstDate,deadline,eventDate){
+ if(!deadline)return null;
+ const offset=Date.parse(firstDate)-Date.parse(deadline);
+ return new Date(Date.parse(eventDate)-offset).toISOString().slice(0,10);
+}
+
 async function renderSchedules(editId){
  const root=$("module-content");const organization=selectedOrg;root.replaceChildren();
  const r=await supabase.from("organization_schedules").select("*").eq("organization_id",selectedOrg.id).order("event_date",{ascending:false});
@@ -3291,30 +3319,70 @@ async function renderSchedules(editId){
  if(editId?canOperate("schedule","update"):canOperate("schedule","create")){
   const p=items.find(x=>x.id===editId),f=makeForm("schedule-form",p?"일정 수정":"일정 등록");
 
+  const dateField=makeField("날짜","s-date","date",p?.event_date||localToday());
+  const firstDate=dateField.querySelector("input");
+  const repeatField=makeSelect("반복","s-repeat",[["once","반복 없음"],["weekly","매주"],["biweekly","2주마다"],["monthly","매월"]],"once");
+  const repeat=repeatField.querySelector("select");
+  const endField=makeField("반복 종료일","s-repeat-end","date","");
+  const endDate=endField.querySelector("input");
+  const preview=el("p",null,"muted schedule-repeat-preview");
+  preview.setAttribute("role","status");
+  function refreshRepeat(){
+   const enabled=repeat.value!=="once";
+   endField.hidden=!enabled;
+   preview.hidden=!enabled;
+   endDate.min=firstDate.value;
+   if(!enabled)return;
+   try{
+    const dates=scheduleDatePlan(firstDate.value,repeat.value,endDate.value);
+    preview.textContent=dates.length+"개 일정 · "+dates.map(moduleDate).join(", ");
+   }catch(error){preview.textContent=error.message;}
+  }
+  if(!p){
+   for(const input of [firstDate,repeat,endDate])input.addEventListener("input",refreshRepeat);
+   refreshRepeat();
+  }
+
   const surveyLabel=el("label","참석 가능 인원 조사","schedule-survey-toggle");
   const surveyEnabled=el("input");surveyEnabled.type="checkbox";surveyEnabled.checked=!!p?.attendance_survey_enabled;
   surveyLabel.prepend(surveyEnabled);
   const surveyDeadline=makeField("응답 마감일 (선택)","s-survey-deadline","date",p?.attendance_survey_deadline||"");
-  const surveyNote=el("small","마감일을 비워 두면 행사 당일까지 응답할 수 있습니다.","muted");
+  const surveyNote=el("small","마감일을 비워 두면 행사 당일까지 응답할 수 있습니다. 반복 일정에는 첫 행사와 마감일 사이의 일수를 똑같이 적용합니다.","muted");
   const showDeadline=()=>{surveyDeadline.hidden=!surveyEnabled.checked;surveyNote.hidden=!surveyEnabled.checked;};
   surveyEnabled.addEventListener("change",showDeadline);
   showDeadline();
   f.prepend(
     makeField("일정명","s-title","text",p?.title,"예: 정기 모임"),
-    makeField("날짜","s-date","date",p?.event_date||localToday()),
+    dateField,...(p?[]:[repeatField,endField,preview]),
     makeField("시간 (선택)","s-time","time",p?.event_time||""),
     makeField("장소 (선택)","s-location","text",p?.location||"","장소 입력"),
     makeTextArea("내용 (선택)","s-content",p?.content||"","일정 안내"),surveyLabel,surveyDeadline,surveyNote
   );
   if(p)f.append(act("취소","button-ghost",()=>renderSchedules()));
-  f.addEventListener("submit",async e=>{e.preventDefault();if(selectedOrg?.id!==organization.id||!canOperate("schedule",p?"update":"create"))return;const b=f.querySelector('[type="submit"]');setBusy(b,true,"저장 중…");try{
+  f.addEventListener("submit",async e=>{e.preventDefault();const b=f.querySelector('[type="submit"]');if(b.disabled||selectedOrg?.id!==organization.id||!canOperate("schedule",p?"update":"create"))return;setBusy(b,true,"저장 중…");try{
    const data={organization_id:selectedOrg.id,title:$("s-title").value.trim(),event_date:$("s-date").value,event_time:$("s-time").value||null,location:$("s-location").value.trim()||null,content:$("s-content").value.trim()||null,created_by:currentUserId,updated_at:new Date().toISOString()};
    data.attendance_survey_enabled=surveyEnabled.checked;
    data.attendance_survey_deadline=surveyEnabled.checked?surveyDeadline.querySelector("input").value||null:null;
    if(data.attendance_survey_deadline&&data.attendance_survey_deadline>data.event_date)throw new Error("응답 마감일은 행사 날짜와 같거나 이전이어야 합니다.");
    if(!data.title||!data.event_date)throw new Error("일정명과 날짜를 입력해 주세요.");
-   const q=p?await supabase.from("organization_schedules").update(data).eq("organization_id",selectedOrg.id).eq("id",p.id).select("id").single():await supabase.from("organization_schedules").insert(data).select("id").single();
-   if(q.error)throw q.error;await sendOrganizationEventNotification("schedule",p?"일정 변경":"새 일정 등록",data.title+" · "+moduleDate(data.event_date),q.data.id);toast("일정이 저장되었습니다.");await renderSchedules();
+   const dates=scheduleDatePlan(data.event_date,p?"once":repeat.value,endDate.value);
+   const records=dates.map(eventDate=>({
+    ...data,event_date:eventDate,
+    attendance_survey_deadline:scheduleDeadlineForDate(data.event_date,data.attendance_survey_deadline,eventDate)
+   }));
+   const table=supabase.from("organization_schedules");
+   const query=p?table.update(records[0]).eq("organization_id",organization.id).eq("id",p.id):table.insert(records);
+   const result=await query.select("id,event_date");
+   if(result.error)throw result.error;
+   if(result.data.length!==dates.length)throw new Error("일정 저장 결과를 확인하지 못했습니다. 일정 목록을 다시 확인해 주세요.");
+   const first=result.data.find(row=>row.event_date===dates[0]);
+   const many=dates.length>1;
+   if(first&&selectedOrg?.id===organization.id){
+    await sendOrganizationEventNotification("schedule",p?"일정 변경":many?"반복 일정 등록":"새 일정 등록",
+     data.title+" · "+moduleDate(dates[0])+(many?" 외 "+(dates.length-1)+"개 일정":""),first.id);
+   }
+   toast(many?dates.length+"개 일정을 등록했습니다.":"일정이 저장되었습니다.");
+   if(selectedOrg?.id===organization.id&&activeModule==="schedule")await renderSchedules();
   }catch(err){moduleMsg(err.message);}finally{setBusy(b,false);}});
   root.append(f);
  }
