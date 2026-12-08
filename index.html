@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101827">
+  <meta name="referrer" content="no-referrer">
+  <title>모모 | 모두의 모임</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./momo-icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="모모 홈">
+        <span class="brand-mark">M</span>
+        <span><strong>모모</strong><small>모두의 모임</small></span>
+      </a>
+      <div class="top-actions">
+        <span id="user-label" class="user-label"></span>
+        <button id="logout-btn" class="button button-ghost hidden">로그아웃</button>
+      </div>
+    </header>
+    <main>
+      <section id="auth-view" class="auth-layout">
+        <div class="hero">
+          <span class="eyebrow">MOMO · MEETING MANAGEMENT</span>
+          <h1>모임을 더 쉽게,<br><em>관리를 더 편하게.</em></h1>
+          <p>회원부터 회비, 재정, 출석까지.<br>우리 모임에 필요한 기능만 골라 관리하세요.</p>
+          <div class="hero-points">
+            <span>✓ 모임별 독립 공간</span><span>✓ 관리자 권한 관리</span><span>✓ PC · 모바일 지원</span>
+          </div>
+        </div>
+        <div class="auth-card">
+          <div class="tabs">
+            <button class="tab active" data-tab="login">로그인</button>
+            <button class="tab" data-tab="signup">회원가입</button>
+          </div>
+          <form id="auth-form">
+            <label>이메일<input id="email" type="email" autocomplete="email" placeholder="이메일 주소" required></label>
+            <label>비밀번호<input id="password" type="password" autocomplete="current-password" minlength="8" placeholder="8자 이상" required></label>
+            <button id="auth-submit" class="button button-primary full" type="submit">로그인</button>
+          </form>
+          <div id="invite-preview" class="invite-preview hidden" role="status"></div>
+          <p id="auth-message" class="message" role="status"></p>
+          <p class="fine-print">가입 후 이메일 인증이 필요한 경우, 인증을 완료한 뒤 로그인해 주세요.</p>
+        </div>
+      </section>
+      <section id="public-org-directory" class="public-org-directory" aria-label="공개 모임 찾기">
+        <div class="public-org-heading"><div><span class="eyebrow">MOMO PUBLIC DIRECTORY</span><h2>모임 찾아보기</h2><p class="muted">공개로 등록된 모임을 검색하고 가입을 신청할 수 있습니다.</p></div></div>
+        <form id="public-org-search-form" class="public-org-search">
+          <label>모임 이름 검색<input id="public-org-query" type="search" maxlength="80" placeholder="예: 축구, 등산, 동창회"></label>
+          <label>활동 지역<input id="public-org-region" type="search" maxlength="80" placeholder="예: 구미, 서울 강남구"></label>
+          <label>모임 종류<select id="public-org-type"><option value="">전체 종류</option><option value="sports">스포츠·운동</option><option value="social">친목·동호회</option><option value="alumni">동창회·동문회</option><option value="religious">종교 모임</option><option value="school">학교·학부모</option><option value="volunteer">봉사단체</option><option value="company">회사·조직</option><option value="other">기타 모임</option></select></label>
+          <label>정렬<select id="public-org-sort"><option value="latest">최신 등록순</option><option value="popular">회원 많은 순</option></select></label>
+          <button id="public-org-search-button" class="button button-primary" type="submit">모임 검색</button>
+        </form>
+        <p id="public-org-message" class="message" role="status"></p>
+        <p id="public-org-result-count" class="public-org-result-count" aria-live="polite"></p>
+        <div id="public-org-results" class="public-org-results"><p class="muted">공개 모임을 불러오는 중입니다.</p></div>
+      </section>
+      <section id="dashboard-view" class="hidden">
+        <div class="welcome-row">
+          <div><span class="eyebrow">MY WORKSPACE</span><h1>나의 모임</h1><p class="muted">참여 중인 모임을 선택하거나 새 모임을 만들어 보세요.</p></div>
+          <button id="new-org-btn" class="button button-primary">＋ 새 모임 만들기</button>
+        </div>
+        <section id="dashboard-notifications" class="dashboard-notifications" aria-label="최근 알림"><div class="dashboard-notifications-head"><h2>🔔 내 알림 <span id="dashboard-notification-count" class="notification-count hidden">0</span></h2><p>가입한 모든 모임의 최근 알림을 확인할 수 있습니다.</p></div><div id="dashboard-notification-list" class="dashboard-notification-list"><p class="muted">알림을 불러오는 중…</p></div></section>
+        <div id="org-grid" class="org-grid"></div>
+        <div id="pending-org-list" class="pending-org-list" aria-live="polite"></div>
+        <div id="empty-state" class="empty-state hidden"><div class="empty-icon">＋</div><h2>아직 등록된 모임이 없습니다</h2><p>첫 모임을 만들면 회원과 관리 기능을 설정할 수 있습니다.</p></div>
+      </section>
+      <section id="workspace-view" class="hidden">
+        <div id="org-photo-banner" class="org-photo-banner hidden" aria-label="단체 대표 사진">
+          <img id="org-photo-banner-image" alt="단체 대표 사진">
+        </div>
+        <div class="workspace-head">
+          <button id="back-btn" class="button button-ghost">← 나의 모임</button>
+          <div class="workspace-title"><div id="workspace-logo" class="org-logo">M</div><div><span class="eyebrow">ORGANIZATION WORKSPACE</span><h1 id="workspace-name">모임</h1></div></div>
+          <span id="workspace-role" class="role-pill">관리자</span><button id="pending-join-alert" class="button button-pending-alert hidden" type="button" aria-live="polite">가입 신청</button><button id="notification-inbox-btn" class="button button-ghost hidden" type="button">🔔 알림함 <span id="notification-inbox-count" class="notification-count hidden">0</span></button><button id="members-permissions-btn" class="button button-ghost hidden" type="button">회원 권한 관리</button><button id="module-settings-btn" class="button button-ghost hidden" type="button">관리항목 설정</button><button id="org-settings-btn" class="button button-ghost hidden" type="button">단체 설정</button>
+        </div>
+        <div class="workspace-banner"><div><h2>우리 모임 관리</h2><p>사용할 기능을 선택해 모임 운영을 시작하세요.</p></div><span class="banner-mark">MOMO</span></div>
+        <div id="module-grid" class="module-grid"></div>
+        <p class="fine-print">회원·회비·재정·출석·일정·공지·사진·자료·식사 기능을 모임별로 관리합니다. 기능별 쓰기 권한은 운영진 이상으로 제한됩니다.</p>
+      </section>
+    </main>
+    <footer>© MOMO · 모두의 모임 <span>모임을 더 쉽게, 관리를 더 편하게.</span></footer>
+  </div>
+  <dialog id="public-org-detail-dialog" class="dialog public-org-detail-dialog">
+    <div class="dialog-head"><div><span class="eyebrow">PUBLIC ORGANIZATION</span><h2 id="public-org-detail-title">모임 상세 정보</h2></div><button type="button" class="close-btn" aria-label="닫기" onclick="this.closest('dialog').close()">×</button></div>
+    <div id="public-org-detail-body" class="public-org-detail-body"></div>
+    <div class="public-org-detail-actions"><button type="button" class="button button-ghost" onclick="this.closest('dialog').close()">닫기</button><button id="public-org-detail-join" type="button" class="button button-primary">가입 신청</button></div>
+  </dialog>
+  <dialog id="org-dialog" class="dialog org-setup-dialog">
+    <form id="org-form">
+      <div class="dialog-head"><div><span class="eyebrow">GET STARTED · STEP 1–2</span><h2>우리 모임 만들기</h2></div><button type="button" id="close-dialog" class="close-btn" aria-label="닫기">×</button></div>
+      <label>모임 이름<input id="org-name" maxlength="120" placeholder="예: 우리 동호회" required></label>
+      <label>모임 소개<textarea id="org-description" maxlength="500" rows="3" placeholder="어떤 모임인지 간단히 소개해 주세요."></textarea></label>
+      <label>활동 지역<input id="org-region" maxlength="80" placeholder="예: 경북 구미시, 서울 강남구"></label>
+      <p class="fine-print">모임 주소는 자동으로 만들어집니다. 영문 주소를 입력할 필요가 없습니다.</p>
+      <label class="org-visibility-choice"><input id="org-is-public" type="checkbox"><span><strong>🔎 공개 모임으로 등록</strong><small>체크하면 로그인하지 않은 사람도 모모에서 이 모임을 검색할 수 있습니다. 체크하지 않으면 비공개로 유지됩니다.</small></span></label>
+      <h3 class="setup-section-title">① 어떤 종류의 모임인가요?</h3>
+      <div id="org-type-grid" class="org-type-grid">
+        <label class="org-type-card"><input type="radio" name="organization-type" value="sports" checked><span>⚽</span><strong>스포츠·운동</strong><small>축구, 풋살, 등산 등</small></label>
+        <label class="org-type-card"><input type="radio" name="organization-type" value="social"><span>🤝</span><strong>친목·동호회</strong><small>취미, 친목 모임</small></label>
+        <label class="org-type-card"><input type="radio" name="organization-type" value="alumni"><span>🎓</span><strong>동창회·동문회</strong><small>기수, 동문 모임</small></label>
+        <label class="org-type-card"><input type="radio" name="organization-type" value="religious"><span>🕊️</span><strong>종교 모임</strong><small>교회, 성당, 사찰 등</small></label>
+        <label class="org-type-card"><input type="radio" name="organization-type" value="school"><span>🏫</span><strong>학교·학부모</strong><small>학급, 학부모 모임</small></label>
+        <label class="org-type-card"><input type="radio" name="organization-type" value="volunteer"><span>💚</span><strong>봉사단체</strong><small>봉사, 지역 활동</small></label>
+        <label class="org-type-card"><input type="radio" name="organization-type" value="company"><span>🏢</span><strong>회사·조직</strong><small>업무, 사내 조직</small></label>
+        <label class="org-type-card"><input type="radio" name="organization-type" value="other"><span>✨</span><strong>기타 모임</strong><small>직접 필요한 기능 선택</small></label>
+      </div>
+      <h3 class="setup-section-title">② 사용할 관리항목을 선택하세요</h3>
+      <p class="fine-print">모임 종류에 맞는 기본 항목을 먼저 선택해 드립니다. 필요 없는 항목은 끄고, 추가 기능은 자유롭게 선택할 수 있습니다.</p>
+      <div id="org-module-options" class="org-module-options"></div>
+      <p id="org-message" class="message" role="status"></p>
+      <button id="create-org-submit" class="button button-primary full" type="submit">선택한 구성으로 모임 만들기</button>
+    </form>
+  </dialog>
+  <dialog id="settings-dialog" class="dialog"><form id="settings-form"><div class="dialog-head"><div><span class="eyebrow">ORGANIZATION SETTINGS</span><h2>단체 기본 설정</h2></div><button type="button" id="settings-close" class="close-btn" aria-label="닫기">×</button></div><label>단체명<input id="settings-name" maxlength="120" required placeholder="단체 이름"></label><label>모임 소개<textarea id="settings-description" maxlength="500" rows="3" placeholder="모임의 목적과 활동을 소개해 주세요."></textarea></label><label>활동 지역<input id="settings-region" maxlength="80" placeholder="예: 경북 구미시, 서울 강남구"></label><label class="org-visibility-choice"><input id="settings-is-public" type="checkbox"><span><strong>공개 모임</strong><small>공개 모임으로 설정하면 누구나 모모에서 검색할 수 있습니다.</small></span></label><label>단체 대표 사진 (선택)<input id="settings-logo" type="file" accept="image/png,image/jpeg,image/webp"></label><div id="settings-logo-preview-wrap" class="settings-photo-preview hidden"><img id="settings-logo-preview" alt="단체 대표 사진 미리보기"></div><div class="settings-photo-actions"><button id="settings-photo-delete" class="button button-danger hidden" type="button">현재 사진 삭제</button></div><p class="fine-print">새 사진을 선택하면 기존 사진이 교체됩니다. PNG, JPG, WEBP / 최대 10MB</p><p id="settings-message" class="message" role="status"></p><button id="settings-save" class="button button-primary full" type="submit">변경사항 저장</button></form></dialog>
+  <dialog id="module-settings-dialog" class="dialog module-settings-dialog">
+    <div class="dialog-head"><div><span class="eyebrow">MODULE SETTINGS</span><h2>모임 관리항목 설정</h2></div><button type="button" id="module-settings-close" class="close-btn" aria-label="닫기">×</button></div>
+    <p class="fine-print">모듈 보관함에서 필요한 기능을 검색하고 체크한 뒤 적용하세요. 이 설정은 현재 모임에만 적용됩니다.</p>
+    <section class="module-market-panel" aria-label="모듈 보관함">
+      <div class="module-market-heading"><strong>🔎 모듈 보관함</strong><span>필요한 기능을 찾아 추가하세요.</span></div>
+      <input id="module-market-search" class="module-market-search" type="search" placeholder="모듈 검색 (예: 출석, 대진표, 헌금)" aria-label="모듈 검색">
+      <p id="module-market-count" class="module-market-count" aria-live="polite"></p><p class="fine-print">설치·중지는 이 모임에만 적용되며 기존 자료는 보관됩니다. 모듈 코드는 검토 후 모모 앱 배포로 업데이트됩니다.</p>
+    </section>
+    <section id="module-update-notice" class="module-update-notice" aria-live="polite" aria-label="모듈 업데이트 알림"></section>
+    <div id="builtin-module-settings" class="builtin-module-settings"></div>
+    <h3 class="setup-section-title">나만의 관리항목 추가</h3>
+    <form id="custom-module-form" class="custom-module-form">
+      <input id="custom-module-id" type="hidden">
+      <label>항목 이름<input id="custom-module-title" maxlength="80" placeholder="예: 유니폼 관리" required></label>
+      <label>설명<input id="custom-module-description" maxlength="500" placeholder="이 항목에서 관리할 내용을 입력하세요."></label>
+      <label>아이콘<select id="custom-module-icon"><option>📌</option><option>👕</option><option>🏆</option><option>🚐</option><option>🧰</option><option>📝</option><option>🎯</option><option>📦</option></select></label>
+      <button id="custom-module-save" class="button button-primary" type="submit">관리항목 추가</button>
+      <button id="custom-module-cancel" class="button button-ghost hidden" type="button">수정 취소</button>
+    </form>
+    <div id="custom-module-list" class="custom-module-list"></div>
+    <p id="module-settings-message" class="message" role="status"></p>
+  </dialog>
+  <dialog id="custom-module-dialog" class="dialog custom-module-dialog">
+    <div class="dialog-head"><div><span class="eyebrow">CUSTOM MANAGEMENT</span><h2 id="custom-module-heading">사용자 정의 관리항목</h2></div><button type="button" id="custom-module-close" class="close-btn" aria-label="닫기">×</button></div>
+    <p id="custom-module-help" class="fine-print"></p>
+    <form id="custom-record-form" class="custom-record-form">
+      <input id="custom-record-id" type="hidden">
+      <label>제목<input id="custom-record-title" maxlength="160" placeholder="관리할 내용의 제목" required></label>
+      <label>날짜<input id="custom-record-date" type="date"></label>
+      <label>내용<textarea id="custom-record-content" rows="4" maxlength="20000" placeholder="내용을 입력하세요."></textarea></label>
+      <button id="custom-record-save" class="button button-primary" type="submit">내용 등록</button>
+      <button id="custom-record-cancel" class="button button-ghost hidden" type="button">수정 취소</button>
+    </form>
+    <div id="custom-record-list" class="custom-record-list"></div>
+    <p id="custom-module-message" class="message" role="status"></p>
+  </dialog>
+  <dialog id="membership-dialog" class="dialog membership-dialog">
+    <div class="dialog-head"><div><span class="eyebrow">MEMBER PERMISSIONS</span><h2>회원 권한 관리</h2></div><button type="button" id="membership-close" class="close-btn" aria-label="닫기">×</button></div>
+    <p class="fine-print">소유자는 관리자·운영진·회원을 관리할 수 있습니다. 관리자는 운영진·회원만 관리할 수 있습니다. 운영진별 모듈별 권한을 지정할 수 있으며, 헌금관리는 별도 담당자 권한으로 관리합니다. 소유자 권한은 변경하거나 해제할 수 없습니다.</p>
+    <section class="membership-share-invite">
+      <h3>🔗 초대 링크 만들기</h3>
+      <p class="fine-print">링크를 복사해 문자, 카카오톡, 네이버 밴드 등으로 보내세요. 링크를 받은 사람은 로그인 후 가입 신청을 할 수 있고, 관리자가 승인하면 모임에 참여합니다.</p>
+      <form id="membership-link-form" class="membership-link-form">
+        <label>링크 유효기간<select id="membership-link-expiry"><option value="1">1일</option><option value="7" selected>7일</option><option value="30">30일</option></select></label>
+        <label>최대 사용 횟수<select id="membership-link-uses"><option value="1">1명</option><option value="10">10명</option><option value="50" selected>50명</option><option value="100">100명</option></select></label>
+        <button id="membership-link-create" class="button button-primary" type="submit">초대 링크 생성</button>
+      </form>
+      <div id="membership-link-result" class="membership-link-result hidden">
+        <label>생성된 초대 링크<input id="membership-link-url" type="text" readonly></label>
+        <div class="membership-share-actions">
+          <button id="membership-link-copy" class="button button-primary" type="button">링크 복사</button>
+          <button id="membership-link-share" class="button button-ghost" type="button">카카오톡·밴드 등 공유</button>
+          <a id="membership-link-sms" class="button button-ghost" href="#">문자 보내기</a>
+        </div>
+        <p id="membership-link-result-message" class="message" role="status"></p>
+      </div>
+      <h4>발급한 초대 링크</h4>
+      <div id="membership-link-list" class="membership-link-list"><p class="muted">초대 링크를 불러오는 중…</p></div>
+    </section>
+    <form id="membership-invite-form" class="membership-invite-form">
+      <label>이메일로 직접 초대<input id="membership-invite-email" type="email" autocomplete="email" placeholder="이메일 주소 입력" required></label>
+      <div class="membership-invite-actions"><label>부여할 권한<select id="membership-invite-role"></select></label><button id="membership-invite-submit" class="button button-primary" type="submit">이메일 초대</button></div>
+      <p id="membership-invite-message" class="message" role="status"></p>
+    </form>
+    <p id="membership-message" class="message" role="status"></p>
+    <div id="membership-list" class="membership-list"><p class="muted">회원 정보를 불러오는 중…</p></div>
+  </dialog>
+<dialog id="notification-inbox-dialog" class="dialog notification-inbox-dialog">
+  <div class="dialog-head"><div><span class="eyebrow">MOMO NOTIFICATIONS</span><h2>알림함</h2></div><button id="notification-inbox-close" class="close-btn" type="button" aria-label="닫기">×</button></div>
+  <p class="fine-print">이 모임에서 내 계정으로 전달된 알림입니다. 가입 신청 알림은 소유자·관리자에게만 표시됩니다.</p>
+  <section class="notification-preferences" aria-label="알림 수신 설정">
+    <strong>받을 알림 선택</strong>
+    <label><input id="notification-pref-notice" type="checkbox" checked> 공지사항</label>
+    <label><input id="notification-pref-schedule" type="checkbox" checked> 일정 변경</label>
+    <label><input id="notification-pref-dues" type="checkbox" checked> 회비 안내</label>
+    <label><input id="notification-pref-push" type="checkbox"> 이 기기에서 푸시 알림 받기</label>
+    <p class="fine-print">푸시 알림은 브라우저 권한과 서버 설정이 필요합니다. 지원되지 않는 브라우저에서는 앱 내부 알림함을 이용할 수 있습니다.</p>
+    <label><input id="notification-pref-join_request" type="checkbox" checked> 가입 신청 (관리자 전용)</label>
+    <button id="notification-pref-save" type="button" class="button button-ghost">알림 설정 저장</button>
+  </section>
+  <div id="notification-inbox-list" class="notification-inbox-list" aria-live="polite"><p class="muted">알림을 불러오는 중…</p></div>
+</dialog>
+<dialog id="module-dialog" class="dialog module-dialog"><div class="dialog-head"><div><span class="eyebrow">MOMO WORKSPACE</span><h2 id="module-title">모듈</h2></div><button type="button" id="module-close" class="close-btn" aria-label="닫기">×</button></div><p id="module-message" class="message" role="status"></p><div id="module-content"></div></dialog>  <section id="momo-ai" class="momo-ai hidden" aria-label="모모 AI 도우미">
+    <button id="momo-ai-toggle" class="momo-ai-toggle" type="button" aria-expanded="false">🤖 AI 도우미</button>
+    <div id="momo-ai-panel" class="momo-ai-panel hidden">
+      <div class="momo-ai-head"><div><strong>모모 AI 도우미</strong><small>모모 사용법을 음성으로 물어보세요</small></div><button id="momo-ai-close" type="button" aria-label="닫기">×</button></div>
+      <div id="momo-ai-messages" class="momo-ai-messages" aria-live="polite"><div class="momo-ai-message bot">안녕하세요. 모모 사용법을 도와드릴게요. 아래 마이크를 누르고 말씀해 보세요.</div></div>
+      <div class="momo-ai-controls"><input id="momo-ai-input" type="text" placeholder="질문을 입력하세요" aria-label="AI 질문"><button id="momo-ai-send" type="button">전송</button></div>
+      <button id="momo-ai-mic" class="momo-ai-mic" type="button"><span aria-hidden="true">🎤</span> 말하기</button>
+      <p id="momo-ai-status" class="momo-ai-status" role="status">무료 음성 기능 · 브라우저 지원 필요</p>
+    </div>
+  </section>
+  <div id="toast" class="toast" role="status"></div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
