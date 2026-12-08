@@ -416,3 +416,19 @@ input,select,textarea{font-size:16px}
 .dashboard-notification-item.is-unread{border-color:#e5ca8b;background:#fffdf7}.dashboard-notification-copy{display:flex;min-width:0;flex-direction:column;gap:4px}
 .dashboard-notification-copy strong{font-size:13px;color:#26344b}.dashboard-notification-copy small{font-size:10px;color:#8994a5}.dashboard-notification-state{flex:0 0 auto;font-size:11px;color:#9b762d;font-weight:800}
 @media(max-width:560px){.dashboard-notifications{padding:12px}.dashboard-notification-item{padding:10px}.dashboard-notification-copy strong{font-size:12px}}
+
+#notice-form .notice-pin-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+#notice-form .notice-pin-option input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+}
