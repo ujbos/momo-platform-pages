@@ -2374,11 +2374,11 @@ async function renderAttendance(){
  const root=$("module-content");
  const organizationId=selectedOrg.id;
  root.replaceChildren();
- const [events,people,settingsResult]=await Promise.all([
+ const [events,allPeople,settingsResult]=await Promise.all([
   loadAttendancePages(()=>supabase.from("attendance_events").select("id,event_date,title")
    .eq("organization_id",organizationId).order("event_date",{ascending:false}).order("created_at",{ascending:false}).order("id")),
-  loadAttendancePages(()=>supabase.from("organization_people").select("id,full_name")
-   .eq("organization_id",organizationId).eq("is_active",true).order("graduation_cohort",{nullsFirst:false}).order("full_name").order("id")),
+  loadAttendancePages(()=>supabase.from("organization_people").select("id,full_name,is_active")
+   .eq("organization_id",organizationId).order("graduation_cohort",{nullsFirst:false}).order("full_name").order("id")),
   supabase.from("organization_attendance_settings")
    .select("period_start,period_end,teams").eq("organization_id",organizationId).maybeSingle()
  ]);
@@ -2387,9 +2387,11 @@ async function renderAttendance(){
  const today=localToday();
  const settings=settingsResult.data||{period_start:today.slice(0,4)+"-01-01",period_end:today.slice(0,4)+"-12-31",teams:{}};
  const teamFor=person=>Object.hasOwn(settings.teams,person.id)?settings.teams[person.id]:"";
- let periodRequest;
- async function readPeriod(){
-  const selected=events.filter(event=>event.event_date>=settings.period_start&&event.event_date<=settings.period_end);
+ const people=allPeople.filter(person=>person.is_active);
+ const periodEvents=events.filter(event=>event.event_date>=settings.period_start&&event.event_date<=settings.period_end);
+ const reports=new Map();
+ let savingAttendance=false;
+ async function readPeriod(selected){
   const result=[];
   for(let start=0;start<selected.length;start+=50){
    const ids=selected.slice(start,start+50).map(event=>event.id);
@@ -2399,17 +2401,20 @@ async function renderAttendance(){
   return summarizeAttendancePeriod(people,selected,result);
  }
  function showPeriod(mode){
+  if(savingAttendance)return;
   const title=mode==="history"?"행사별 출석 기록":mode==="top"?"출석률 상위 10명":"출석률 하위 5명";
   const {dialog,content}=attendanceDialog(title,"attendance-period-dialog");
   root.append(dialog);
   if(!openModuleDialog(dialog)){dialog.remove();return;}
   content.append(el("p","기록을 불러오는 중…","muted"));
-  periodRequest??=readPeriod().catch(error=>{periodRequest=null;throw error;});
-  periodRequest.then(report=>{
+  const historyView=mode==="history";
+  if(!reports.has(historyView))reports.set(historyView,readPeriod(historyView?events:periodEvents));
+  const request=reports.get(historyView);
+  request.then(report=>{
    if(!dialog.open)return;
-   content.replaceChildren(el("p",settings.period_start+" ~ "+settings.period_end,"muted"));
+   content.replaceChildren(el("p",historyView?"전체 행사":settings.period_start+" ~ "+settings.period_end,"muted"));
    const items=mode==="history"?report.events:report[mode];
-   if(!items.length){content.append(el("p","선택한 기간에 조회할 기록이 없습니다.","muted"));return;}
+   if(!items.length){content.append(el("p","조회할 출석 기록이 없습니다.","muted"));return;}
    const list=el("ul",null,"attendance-period-list");
    if(mode==="history"){
     for(const event of items){
@@ -2433,7 +2438,10 @@ async function renderAttendance(){
     }
    }
    content.append(list);
-  }).catch(error=>{if(dialog.open)content.replaceChildren(el("p","출석 기록을 불러오지 못했습니다. "+error.message,"message"));});
+  }).catch(error=>{
+   if(reports.get(historyView)===request)reports.delete(historyView);
+   if(dialog.open)content.replaceChildren(el("p","출석 기록을 불러오지 못했습니다. "+error.message,"message"));
+  });
  }
  const dashboard=el("section",null,"attendance-dashboard");
  const dashHeading=el("div",null,"attendance-dashboard-heading");
@@ -2448,6 +2456,7 @@ async function renderAttendance(){
  root.append(dashboard);
  if(canManageOrg(selectedOrg)){
   dashActions.append(act("기간·팀 설정","button-ghost",()=>{
+   if(savingAttendance)return;
    if(hasChanges&&!confirm("저장하지 않은 출석 체크가 있습니다. 설정 화면을 열까요?"))return;
    const {dialog,content,close}=attendanceDialog("출석 기간·팀 설정","attendance-settings-dialog");
    const from=makeField("집계 시작일","attendance-period-start","date",settings.period_start);
@@ -2496,7 +2505,7 @@ async function renderAttendance(){
  }
  let hasChanges=false;
  function selectEvent(id){
-  if(!events.length)return false;
+  if(!events.length||savingAttendance)return false;
   if(hasChanges&&!confirm("저장하지 않은 출석 체크가 있습니다. 다른 행사를 볼까요?")){
    select.value=loadedEventId;
    return false;
@@ -2509,6 +2518,8 @@ async function renderAttendance(){
  const actions=el("div",null,"module-tools");
  if(canOperate("attendance","create")){
   actions.append(act("＋ 새 행사 등록","button-primary",()=>{
+   if(savingAttendance)return;
+   if(hasChanges&&!confirm("저장하지 않은 출석 체크가 있습니다. 새 행사를 등록할까요?"))return;
    const dialog=el("dialog",null,"dialog attendance-entry-dialog");
    const heading=el("div",null,"dialog-head");
    const title=el("h2","새 행사 등록");
@@ -2586,13 +2597,16 @@ async function renderAttendance(){
   hasChanges=false;
   const stored=new Map(records.map(record=>[record.person_id,record.is_present]));
   const list=el("ul",null,"attendance-member-list");
-  const inputs=people.map(person=>{
+  const roster=allPeople.filter(person=>person.is_active||stored.has(person.id));
+  const names=[...new Set(roster.map(teamFor).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"ko"));
+  if(!names.length||!roster.some(person=>activeTeam===(teamFor(person)?"team:"+teamFor(person):"none")))activeTeam="all";
+  const inputs=roster.map(person=>{
    const checkbox=el("input");
    checkbox.type="checkbox";
    checkbox.checked=!!stored.get(person.id);
-   checkbox.disabled=!canSave;
+   checkbox.disabled=!canSave||!person.is_active;
    checkbox.setAttribute("aria-label",person.full_name+" 참석");
-   const status=el("span",checkbox.checked?"참석":"불참");
+   const status=el("span",checkbox.checked?"참석":canSave||stored.has(person.id)?"불참":"미기록");
    const row=el("li");
    const label=el("label");
    const marker=el("span",null,"attendance-member-check");
@@ -2604,8 +2618,10 @@ async function renderAttendance(){
   function updateSummary(refreshList=false){
    const visible=inputs.filter(item=>activeTeam==="all"||teamFor(item.person)===(activeTeam==="none"?"":activeTeam.slice(5)));
    const count=visible.filter(item=>item.checkbox.checked).length;
-   const rate=visible.length?Math.round(count/visible.length*100):0;
-   summary.textContent=(activeTeam==="all"?"전체":activeTeam==="none"?"팀 미지정":activeTeam.slice(5))+" "+visible.length+"명 · 참석 "+count+"명 · 불참 "+(visible.length-count)+"명 · 참석률 "+rate+"%";
+   const recorded=canSave?visible.length:visible.filter(item=>stored.has(item.person.id)).length;
+   const rate=recorded?Math.round(count/recorded*100):0;
+   summary.textContent=(activeTeam==="all"?"전체":activeTeam==="none"?"팀 미지정":activeTeam.slice(5))+" "+visible.length+"명 · 참석 "+count+"명 · 불참 "+(recorded-count)+"명 · 참석률 "+(recorded?rate+"%":"—");
+   if(recorded<visible.length)summary.textContent+=" · 미기록 "+(visible.length-recorded)+"명";
    if(refreshList)list.replaceChildren(...visible.map(item=>item.row));
   }
   for(const {checkbox,status} of inputs){
@@ -2616,26 +2632,28 @@ async function renderAttendance(){
    });
   }
   const tools=el("div",null,"module-tools");
-  if(canSave&&inputs.length){
+  if(canSave&&people.length){
    const save=act("출석 저장","button-primary",async()=>{
-    if(selectedOrg?.id!==organizationId)return;
+    if(selectedOrg?.id!==organizationId||savingAttendance)return;
+    savingAttendance=true;
     setBusy(save,true,"저장 중…");
     select.disabled=true;
     for(const {checkbox} of inputs)checkbox.disabled=true;
     try{
      const now=new Date().toISOString();
-     const records=inputs.map(({person,checkbox})=>({organization_id:organizationId,event_id:event.id,person_id:person.id,is_present:checkbox.checked,updated_by:currentUserId,updated_at:now}));
+     const records=inputs.filter(({person})=>person.is_active).map(({person,checkbox})=>({organization_id:organizationId,event_id:event.id,person_id:person.id,is_present:checkbox.checked,updated_by:currentUserId,updated_at:now}));
      const q=await supabase.from("attendance_records").upsert(records,{onConflict:"organization_id,event_id,person_id"});
      if(q.error)throw q.error;
      hasChanges=false;
-     periodRequest=null;
+     reports.clear();
      toast("출석 저장 완료");
      await load();
     }catch(error){moduleMsg(error.message);}
     finally{
+     savingAttendance=false;
      setBusy(save,false);
      select.disabled=false;
-     for(const {checkbox} of inputs)checkbox.disabled=false;
+     for(const {person,checkbox} of inputs)checkbox.disabled=!person.is_active;
     }
    });
    tools.append(save);
@@ -2646,14 +2664,13 @@ async function renderAttendance(){
    downloadCsv(
     "모모_출석명단_"+event.event_date+".csv",
     ["행사일","행사명","팀(현재 배정)","회원","출석"],
-    [...people].sort((a,b)=>teamFor(a).localeCompare(teamFor(b),"ko"))
-     .map(person=>[event.event_date,event.title,teamFor(person)||"팀 미지정",person.full_name,stored.has(person.id)?(stored.get(person.id)?"참석":"불참"):"미기록"])
+    roster.filter(person=>stored.has(person.id)).sort((a,b)=>teamFor(a).localeCompare(teamFor(b),"ko"))
+     .map(person=>[event.event_date,event.title,teamFor(person)||"팀 미지정",person.full_name,stored.get(person.id)?"참석":"불참"])
    );
   }));
-  const names=[...new Set(people.map(teamFor).filter(Boolean))].sort((a,b)=>a.localeCompare(b,"ko"));
   if(names.length){
    const options=[["all","전체 회원"],...names.map(name=>["team:"+name,name])];
-   if(people.some(person=>!teamFor(person)))options.push(["none","팀 미지정"]);
+   if(roster.some(person=>!teamFor(person)))options.push(["none","팀 미지정"]);
    const teamField=makeSelect("출석 명단","attendance-team",options,activeTeam);
    const teamSelect=teamField.querySelector("select");
    teamSelect.addEventListener("change",()=>{activeTeam=teamSelect.value;updateSummary(true);});
