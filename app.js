@@ -3714,33 +3714,151 @@ async function renderSchedules(editId){
  return[moduleDate(p.event_date),p.event_time||"-",title,p.location||"-",p.content||"",a];});
  const table=makeTable(["날짜","시간","일정","장소","내용","관리"],rows);table.querySelectorAll("tbody tr").forEach((tr,index)=>{if(items[index])tr.dataset.notificationTarget=items[index].id;});root.append(table);
 }
-async function renderNotices(editId){
- const root=$("module-content");root.replaceChildren();
- const r=await supabase.from("organization_notices").select("*").eq("organization_id",selectedOrg.id).order("is_pinned",{ascending:false}).order("created_at",{ascending:false});
- if(r.error)throw r.error;const items=r.data||[];
- if(editId?canOperate("notices","update"):canOperate("notices","create")){
-  const p=items.find(x=>x.id===editId),f=makeForm("notice-form",p?"공지 수정":"공지 등록");
-  const titleField=makeField("제목","n-title","text",p?.title||"","공지 제목");
-  const contentField=makeTextArea("내용 (선택)","n-content",p?.content||"","공지 내용을 입력해 주세요.");
-  const pinWrap=el("label",null,"notice-pin-option");
-  const pin=el("input");
-  pin.type="checkbox";
-  pin.id="n-pin";
-  pin.checked=!!p?.is_pinned;
-  pinWrap.append(pin,el("span","상단 고정"));
-  f.prepend(titleField,contentField,pinWrap);
-  if(p)f.append(act("취소","button-ghost",()=>renderNotices()));
-  f.addEventListener("submit",async e=>{e.preventDefault();const b=f.querySelector('[type="submit"]');setBusy(b,true,"저장 중…");try{
-   const data={organization_id:selectedOrg.id,title:$("n-title").value.trim(),content:$("n-content").value.trim(),is_pinned:$("n-pin").checked,created_by:currentUserId,updated_at:new Date().toISOString()};
-   if(!data.title)throw new Error("제목을 입력해 주세요.");
-   const q=p?await supabase.from("organization_notices").update(data).eq("organization_id",selectedOrg.id).eq("id",p.id).select("id").single():await supabase.from("organization_notices").insert(data).select("id").single();
-   if(q.error)throw q.error;await sendOrganizationEventNotification("notice",p?"공지사항 수정":"새 공지사항 등록",data.title,q.data.id);toast("공지사항이 저장되었습니다.");await renderNotices();
-  }catch(err){moduleMsg(err.message);}finally{setBusy(b,false);}});
-  root.append(f);
- }
- items.forEach(p=>{const card=el("article",null,"notice-card");card.dataset.notificationTarget=p.id;const head=el("div",null,"notice-card-head");head.append(el("strong",(p.is_pinned?"📌 ":"")+p.title),el("small",new Date(p.created_at).toLocaleString("ko-KR")));card.append(head);if(p.content?.trim())card.append(el("p",p.content));
-  if(canOperate("notices","update") || canOperate("notices","delete")){const a=el("div",null,"module-actions");if(canOperate("notices","update"))a.append(act("수정","button-ghost",()=>renderNotices(p.id)));if(canOperate("notices","delete"))a.append(act("삭제","button-danger",async()=>{if(!confirm("이 공지를 삭제할까요?"))return;const q=await supabase.from("organization_notices").delete().eq("organization_id",selectedOrg.id).eq("id",p.id);if(q.error)moduleMsg(q.error.message);else{toast("공지가 삭제되었습니다.");renderNotices();}}));card.append(a);}root.append(card);
+function openNoticeAcknowledgements(org,notice,root){
+ const {dialog,content}=attendanceDialog("중요 공지 확인 현황","notice-acknowledgement-dialog");
+ content.append(el("h3",notice.title),el("p","현재 확인 현황을 불러오는 중…","muted"));
+ root.append(dialog);
+ if(!openModuleDialog(dialog)){dialog.remove();return;}
+ Promise.all([
+  callMemberManager("list"),
+  loadPagedRows(()=>supabase.from("organization_notice_acknowledgements").select("user_id")
+   .eq("organization_id",org.id).eq("notice_id",notice.id)
+   .eq("acknowledgement_version",notice.acknowledgement_version).order("user_id"))
+ ]).then(([membership,confirmations])=>{
+  if(!dialog.open||selectedOrg?.id!==org.id)return;
+  const active=(membership.members||[]).filter(member=>member.status==="active");
+  const confirmedIds=new Set(confirmations.map(row=>row.user_id));
+  const confirmed=active.filter(member=>confirmedIds.has(member.user_id));
+  const pending=active.filter(member=>!confirmedIds.has(member.user_id));
+  content.replaceChildren(el("h3",notice.title),
+   el("p","확인 "+confirmed.length+"명 · 미확인 "+pending.length+"명 · 전체 "+active.length+"명","attendance-summary"));
+  for(const [label,members] of [["미확인",pending],["확인",confirmed]]){
+   const group=el("details",null,"custom-record-card");
+   group.open=label==="미확인";
+   group.append(el("summary",label+" "+members.length+"명"));
+   if(members.length){
+    const list=el("ul");
+    for(const member of members)list.append(el("li",member.full_name||member.email||"모임 회원"));
+    group.append(list);
+   }
+   content.append(group);
+  }
+ }).catch(error=>{
+  if(dialog.open)content.replaceChildren(el("p","확인 현황을 불러오지 못했습니다. "+error.message,"message"));
  });
+}
+
+async function renderNotices(editId){
+ const root=$("module-content");
+ const org=selectedOrg;
+ const userId=currentUserId;
+ const current=()=>selectedOrg?.id===org.id&&activeModule==="notices"&&$("module-dialog").open;
+ root.replaceChildren();
+ const items=await loadPagedRows(()=>supabase.from("organization_notices").select("*").eq("organization_id",org.id)
+  .order("is_pinned",{ascending:false}).order("created_at",{ascending:false}).order("id"));
+ if(!current())return;
+ const p=items.find(item=>item.id===editId);
+ if(editId?canOperate("notices","update"):canOperate("notices","create")){
+  const form=makeForm("notice-form",p?"공지 수정":"공지 등록");
+  const title=makeField("제목","n-title","text",p?.title||"","공지 제목");
+  const content=makeTextArea("내용 (선택)","n-content",p?.content||"","공지 내용을 입력해 주세요.");
+  function checkbox(label,id,checked){
+   const wrapper=el("label",null,"notice-pin-option");
+   const control=el("input");
+   control.type="checkbox";
+   control.id=id;
+   control.checked=!!checked;
+   wrapper.append(control,el("span",label));
+   return {wrapper,control};
+  }
+  const pin=checkbox("상단 고정","n-pin",p?.is_pinned);
+  const acknowledgement=checkbox("회원에게 확인 요청","n-acknowledgement",p?.acknowledgement_required);
+  acknowledgement.control.addEventListener("change",()=>{if(acknowledgement.control.checked)pin.control.checked=true;});
+  form.prepend(title,content,pin.wrapper,acknowledgement.wrapper);
+  if(p)form.append(act("취소","button-ghost",()=>renderNotices().catch(error=>moduleMsg(error.message))));
+  form.addEventListener("submit",async event=>{
+   event.preventDefault();
+   const button=form.querySelector('[type="submit"]');
+   if(button.disabled||!current()||!canOperate("notices",p?"update":"create"))return;
+   const data={
+    title:title.querySelector("input").value.trim(),content:content.querySelector("textarea").value.trim(),
+    is_pinned:pin.control.checked,acknowledgement_required:acknowledgement.control.checked,
+    updated_at:new Date().toISOString()
+   };
+   if(!data.title){moduleMsg("제목을 입력해 주세요.");return;}
+   if(p?.acknowledgement_required&&data.acknowledgement_required&&
+      (p.title!==data.title||(p.content||"")!==data.content)&&
+      !confirm("제목이나 본문을 바꾸면 회원이 변경된 공지를 다시 확인해야 합니다. 수정할까요?"))return;
+   setBusy(button,true,"저장 중…");
+   try{
+    const table=supabase.from("organization_notices");
+    const query=p?table.update(data).eq("organization_id",org.id).eq("id",p.id):
+     table.insert({...data,organization_id:org.id,created_by:userId});
+    const result=await query.select("id").single();
+    if(result.error)throw result.error;
+    if(!current())return;
+    await sendOrganizationEventNotification("notice",p?"공지사항 수정":"새 공지사항 등록",data.title,result.data.id);
+    toast("공지사항이 저장되었습니다.");
+    if(current())await renderNotices();
+   }catch(error){if(current())moduleMsg(error.message);}
+   finally{setBusy(button,false);}
+  });
+  root.append(form);
+ }
+ const confirmed=new Set();
+ let confirmationReadError=false;
+ if(items.some(item=>item.acknowledgement_required)){
+  try{
+   const mine=await loadPagedRows(()=>supabase.from("organization_notice_acknowledgements")
+    .select("notice_id,acknowledgement_version").eq("organization_id",org.id).eq("user_id",userId)
+    .order("notice_id").order("acknowledgement_version"));
+   for(const row of mine)confirmed.add(row.notice_id+":"+row.acknowledgement_version);
+  }catch{confirmationReadError=true;}
+ }
+ if(!current())return;
+ for(const notice of items){
+  const card=el("article",null,"notice-card");
+  card.dataset.notificationTarget=notice.id;
+  const head=el("div",null,"notice-card-head");
+  head.append(el("strong",(notice.is_pinned?"📌 ":"")+notice.title),el("small",new Date(notice.created_at).toLocaleString("ko-KR")));
+  card.append(head);
+  if(notice.content?.trim())card.append(el("p",notice.content));
+  const actions=el("div",null,"module-tools");
+  if(notice.acknowledgement_required){
+   const status=el("p",null,"muted");
+   status.setAttribute("role","status");
+   const key=notice.id+":"+notice.acknowledgement_version;
+   if(confirmed.has(key))status.textContent="확인 완료";
+   else{
+    const confirmButton=act("확인했어요","button-primary",async()=>{
+     setBusy(confirmButton,true,"저장 중…");
+     try{
+      const result=await supabase.from("organization_notice_acknowledgements").insert({
+       organization_id:org.id,notice_id:notice.id,acknowledgement_version:notice.acknowledgement_version,user_id:userId
+      });
+      if(result.error&&result.error.code!=="23505")throw result.error;
+      status.textContent="확인 완료";
+      confirmButton.remove();
+     }catch(error){
+      status.textContent=error.code==="42501"?"공지 내용이 변경됐을 수 있습니다. 공지사항을 다시 열어 주세요.":"확인을 저장하지 못했습니다. 다시 시도해 주세요.";
+     }finally{setBusy(confirmButton,false);}
+    });
+    status.textContent=confirmationReadError?"확인 여부를 불러오지 못했습니다.":"확인이 필요한 공지입니다.";
+    actions.append(confirmButton);
+   }
+   card.append(status);
+   if(canManageOrg(org))actions.append(act("확인 현황","button-ghost",()=>openNoticeAcknowledgements(org,notice,root)));
+  }
+  if(canOperate("notices","update"))actions.append(act("수정","button-ghost",()=>renderNotices(notice.id).catch(error=>moduleMsg(error.message))));
+  if(canOperate("notices","delete"))actions.append(act("삭제","button-danger",async()=>{
+   if(!confirm("이 공지를 삭제할까요?"))return;
+   const result=await supabase.from("organization_notices").delete().eq("organization_id",org.id).eq("id",notice.id);
+   if(result.error)moduleMsg(result.error.message);
+   else if(current()){toast("공지가 삭제되었습니다.");await renderNotices().catch(error=>moduleMsg(error.message));}
+  }));
+  if(actions.childElementCount)card.append(actions);
+  root.append(card);
+ }
  if(!items.length)root.append(el("p","등록된 공지사항이 없습니다.","muted"));
 }
 async function renderResources(editId){
