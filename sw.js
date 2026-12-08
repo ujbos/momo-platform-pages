@@ -9,10 +9,25 @@ self.addEventListener("push",event=>{
 });
 self.addEventListener("notificationclick",event=>{
   event.notification.close();
-  const target=new URL(event.notification.data?.url||"./",self.location.origin).href;
+  const scope=new URL(self.registration.scope);
+  let target=scope;
+  try {
+    const url=new URL(event.notification.data?.url||"./",scope);
+    if(url.origin===scope.origin && url.pathname==="/" && url.searchParams.has("org")){
+      target=new URL(url.search+url.hash,scope);
+    }else if(url.origin===scope.origin && url.pathname.startsWith(scope.pathname)){
+      target=url;
+    }
+  }catch{}
   event.waitUntil((async()=>{
     const windows=await self.clients.matchAll({type:"window",includeUncontrolled:true});
-    for(const client of windows){if("focus" in client){await client.focus();if("navigate" in client)await client.navigate(target);return;}}
-    await self.clients.openWindow(target);
+    for(const client of windows){
+      if(!client.url.startsWith(scope.href))continue;
+      try {
+        const destination=client.url===target.href?client:await client.navigate(target.href);
+        if(destination){await destination.focus();return;}
+      }catch{}
+    }
+    await self.clients.openWindow(target.href);
   })());
 });
