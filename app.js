@@ -1665,6 +1665,7 @@ async function renderOfferings(){
  if(!data?.length)root.append(el("p","조회 가능한 헌금 내역이 없습니다.","muted"));
 }
 async function openModule(key){
+ $("module-dialog").classList.toggle("member-management-dialog",key==="members");
  activeModule=key;$("module-title").textContent=moduleInfo[key]?.[1]||"모임 관리";$("module-content").replaceChildren();moduleMsg("");$("module-dialog").showModal();
  try{
   if(key==="members")await renderPeople();
@@ -1740,7 +1741,6 @@ async function renderPeople(editId){
   const register=act("회원 등록","button-primary",()=>{
    registrationPanel.hidden=!registrationPanel.hidden;
    register.setAttribute("aria-expanded",String(!registrationPanel.hidden));
-   if(!registrationPanel.hidden)$("p-name")?.focus();
   });
   register.setAttribute("aria-controls",registrationPanel.id);
   register.setAttribute("aria-expanded","false");
