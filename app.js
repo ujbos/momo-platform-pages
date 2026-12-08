@@ -1890,6 +1890,7 @@ async function renderDues(){
  let requestNumber=0;
  let displayedYear=Number(yearInput.value);
  let pendingChanges=new Map();
+ let currentPlan="annual";
 
  async function load(){
   const year=yearInput.valueAsNumber;
@@ -1944,8 +1945,12 @@ async function renderDues(){
    }
   });
   save.disabled=true;
-  const headers=["회원","납부 방식","납부 확인"];
-  const rows=members.map(member=>{
+  const groups=new Map([
+   ["annual",{title:"연납 회원",list:el("ul",null,"dues-member-list dues-annual-list")}],
+   ["monthly",{title:"월납 확인",list:el("ul",null,"dues-member-list dues-monthly-list")}],
+   ["exempt",{title:"회비 제외",list:el("ul",null,"dues-member-list dues-exempt-list")}]
+  ]);
+  for(const member of members){
    const {person,dues,controls}=member;
    const payment=el("div",null,"dues-controls");
    const annual=dues.payment_plan==="annual";
@@ -1974,17 +1979,30 @@ async function renderDues(){
    if(annual)makeCheck("완납",!!dues.annual_paid);
    else if(monthly){
     for(let month=1;month<=12;month++)makeCheck(month+"월",!!dues.monthly_paid?.[String(month)]);
-   }else payment.textContent="회비 제외";
-   return [person.full_name,annual?"연납":monthly?"월납":"제외",payment];
-  });
-  if(rows.length){
-   const list=makeTable(headers,rows);
-   list.classList.add("member-list","dues-list");
-   for(const row of list.querySelectorAll("tbody tr")){
-    Array.from(row.cells).forEach((cell,index)=>{cell.dataset.memberLabel=index===0?"이름":headers[index];});
    }
-   host.append(list);
-  }else host.append(el("p","등록된 회원이 없습니다.","muted"));
+   const row=el("li",null,"dues-member-row");
+   row.append(el("strong",person.full_name));
+   if(annual||monthly)row.append(payment);
+   groups.get(annual?"annual":monthly?"monthly":"exempt").list.append(row);
+  }
+  const navigation=el("div",null,"dues-view-switch");
+  navigation.setAttribute("role","group");
+  navigation.setAttribute("aria-label","납부 방식별 보기");
+  const panel=el("section");
+  const viewButtons=new Map();
+  function showPlan(plan){
+   currentPlan=plan;
+   const group=groups.get(plan);
+   for(const [key,button] of viewButtons)button.setAttribute("aria-pressed",String(key===plan));
+   panel.setAttribute("aria-label",group.title);
+   panel.replaceChildren(group.list.children.length?group.list:el("p","해당하는 회원이 없습니다.","muted"));
+  }
+  for(const [plan,group] of groups){
+   const button=act(group.title+" "+group.list.children.length+"명","button-ghost",()=>showPlan(plan));
+   viewButtons.set(plan,button);
+   navigation.append(button);
+  }
+  showPlan(currentPlan);
   const exportRows=members.map(({person,dues})=>[
    person.full_name,dues.payment_plan==="annual"?"연납":dues.payment_plan==="monthly"?"월납":"회비 제외",
    dues.payment_plan==="annual"?(dues.annual_paid?"완납":"미납"):"",
@@ -1992,7 +2010,7 @@ async function renderDues(){
   ]);
   if(canSave)actions.append(save);
   actions.append(act("회비 납부 현황 CSV 다운로드","button-ghost",()=>downloadCsv("모모_회비납부현황_"+year+".csv",["회원","납부방식","연납 완납",...Array.from({length:12},(_,i)=>(i+1)+"월")],exportRows)));
-  host.append(actions);
+  host.append(navigation,actions,panel);
   status.textContent=year+"년 회비 현황";
  }
  yearInput.addEventListener("change",()=>{
