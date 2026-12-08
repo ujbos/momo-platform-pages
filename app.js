@@ -1408,19 +1408,28 @@ function csvHeaderIndex(headers,names){return headers.findIndex(h=>names.include
 async function peopleList(){const r=await supabase.from("organization_people").select("id,full_name,phone,member_grade,graduation_cohort,payment_plan,notes,is_active").eq("organization_id",selectedOrg.id).eq("is_active",true).order("graduation_cohort",{ascending:true,nullsFirst:false}).order("full_name");if(r.error)throw r.error;return r.data||[];}
 
 const tournamentFormatNames={singles:"개인전",doubles:"복식",team:"단체전",knockout:"토너먼트",round_robin:"풀리그"};
+function localToday(){
+ const today=new Date();
+ return [today.getFullYear(),today.getMonth()+1,today.getDate()]
+   .map(part=>String(part).padStart(2,"0")).join("-");
+}
+
 async function renderTournament(){
  const root=$("module-content");root.replaceChildren();
  const canCreateTournament=canOperate("tournament","create");
  const canUpdateTournament=canOperate("tournament","update");
  if(canCreateTournament){
   const form=makeForm("tournament-create-form","대회 만들기");
-  form.prepend(makeField("대회 이름","t-title","text","","예: 봄맞이 배드민턴 대회"));
-  form.prepend(makeField("종목","t-sport","text","","테니스, 배드민턴, 탁구 등"));
-  form.prepend(makeSelect("경기 유형","t-format",[["singles","개인전"],["doubles","복식"],["team","단체전"]],"singles"));
-  form.prepend(makeSelect("경기 방식","t-type",[["knockout","토너먼트"],["round_robin","풀리그"]],"knockout"));
-  form.prepend(makeField("경기 날짜","t-date","date","",""));
   const names=el("textarea");names.id="t-entries";names.rows=5;names.placeholder="참가자 또는 팀 이름을 한 줄에 하나씩 입력";names.required=true;
-  const label=el("label","참가자·팀 명단");label.append(names);form.append(label);
+  const label=el("label","참가자·팀 명단");label.append(names);
+  form.prepend(
+   makeField("대회 이름","t-title","text","","예: 봄맞이 배드민턴 대회"),
+   makeField("종목","t-sport","text","","테니스, 배드민턴, 탁구 등"),
+   makeSelect("경기 유형","t-format",[["singles","개인전"],["doubles","복식"],["team","단체전"]],"singles"),
+   makeSelect("경기 방식","t-type",[["knockout","토너먼트"],["round_robin","풀리그"]],"knockout"),
+   makeField("경기 날짜 (선택)","t-date","date","",""),
+   label
+  );
   form.addEventListener("submit",async e=>{
    e.preventDefault();const btn=form.querySelector('[type="submit"]');setBusy(btn,true,"대진표 생성 중…");
    try{
@@ -1542,16 +1551,19 @@ async function renderOfferings(){
   const form=makeForm("offering-create-form","헌금 납입 등록");
   const person=el("select");person.id="o-person";person.required=true;person.append(new Option("회원 선택",""));
   people.forEach(p=>person.append(new Option(p.full_name,p.id)));
-  const personLabel=el("label","회원");personLabel.append(person);form.append(personLabel);
-  form.prepend(makeSelect("헌금 종류","o-type",[["tithe","십일조"],["sunday","주일헌금"],["thanksgiving","감사헌금"],["mission","선교헌금"],["building","건축헌금"],["other","기타"]],"sunday"));
-  form.prepend(makeField("금액","o-amount","number","","금액"));
-  form.prepend(makeField("납입 날짜","o-date","date",new Date().toISOString().slice(0,10),""));
-  form.prepend(makeField("메모(선택)","o-memo","text","",""));
+  const personLabel=el("label","회원");personLabel.append(person);
+  form.prepend(
+   personLabel,
+   makeSelect("헌금 종류","o-type",[["tithe","십일조"],["sunday","주일헌금"],["thanksgiving","감사헌금"],["mission","선교헌금"],["building","건축헌금"],["other","기타"]],"sunday"),
+   makeField("금액","o-amount","number","","금액"),
+   makeField("납입 날짜","o-date","date",localToday(),""),
+   makeField("메모 (선택)","o-memo","text","","")
+  );
   form.addEventListener("submit",async e=>{
    e.preventDefault();const btn=form.querySelector('[type="submit"]');setBusy(btn,true,"저장 중…");
    try{
     const amount=Number($("o-amount").value);if(!Number.isFinite(amount)||amount<=0)throw new Error("금액은 0보다 크게 입력해 주세요.");
-    const payload={organization_id:selectedOrg.id,person_id:$("o-person").value,offering_type:$("o-type").value,amount,offering_date:$("o-date").value||new Date().toISOString().slice(0,10),memo:$("o-memo").value.trim(),entered_by:currentUserId};
+    const payload={organization_id:selectedOrg.id,person_id:$("o-person").value,offering_type:$("o-type").value,amount,offering_date:$("o-date").value||localToday(),memo:$("o-memo").value.trim(),entered_by:currentUserId};
     if(!payload.person_id)throw new Error("회원을 선택해 주세요.");
     const q=await supabase.from("religious_offering_records").insert(payload);if(q.error)throw q.error;
     await renderOfferings();toast("헌금 내역을 등록했습니다.");
@@ -1936,12 +1948,10 @@ async function renderSchedules(editId){
  if(r.error)throw r.error;const items=r.data||[];
  if(editId?canOperate("schedule","update"):canOperate("schedule","create")){
   const p=items.find(x=>x.id===editId),f=makeForm("schedule-form",p?"일정 수정":"일정 등록");
-  const today=new Date();
-  const localDate=[today.getFullYear(),today.getMonth()+1,today.getDate()]
-    .map(part=>String(part).padStart(2,"0")).join("-");
+
   f.prepend(
     makeField("일정명","s-title","text",p?.title,"예: 정기 모임"),
-    makeField("날짜","s-date","date",p?.event_date||localDate),
+    makeField("날짜","s-date","date",p?.event_date||localToday()),
     makeField("시간 (선택)","s-time","time",p?.event_time||""),
     makeField("장소 (선택)","s-location","text",p?.location||"","장소 입력"),
     makeTextArea("내용 (선택)","s-content",p?.content||"","일정 안내")
