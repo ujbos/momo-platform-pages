@@ -1571,11 +1571,20 @@ async function renderPeople(editId){
 async function sendOrganizationEventNotification(type,title,body,targetId=null) {
  if(!selectedOrg || !canManageOrg(selectedOrg)) return;
  try {
-  const {error}=await supabase.functions.invoke("momo-join-by-link",{body:{
+  const {data,error}=await supabase.functions.invoke("momo-join-by-link",{body:{
    action:"notify_event",organization_id:selectedOrg.id,notification_type:type,title,message:body,target_id:targetId
   }});
-  if(error) console.warn("관리자 이벤트 알림 전달 실패:",error.message);
- } catch(error) { console.warn("관리자 이벤트 알림 전달 실패:",error); }
+  if(error) throw error;
+  if(data?.error) throw new Error(data.error);
+  if(Number(data?.sent||0)>0) {
+   toast("회원 "+data.sent+"명에게 알림을 전달했습니다.");
+  } else {
+   toast("내용은 저장됐지만 알림을 받을 회원이 없습니다. 회원 상태와 알림 설정을 확인해 주세요.");
+  }
+ } catch(error) {
+  console.warn("관리자 이벤트 알림 전달 실패:",error);
+  toast("내용은 저장됐지만 알림 전송에 실패했습니다. 관리자에게 문의해 주세요.");
+ }
 }
 async function renderDues(){
  const root=$("module-content");root.replaceChildren();const people=await peopleList();const year=makeField("납부 연도","dues-year","number",new Date().getFullYear());root.append(year);const host=el("div");root.append(host);
