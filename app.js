@@ -2077,7 +2077,6 @@ async function renderFinance(selectedPeriod={}){
  const filterPanel=el("details",null,"finance-secondary");
  filterPanel.append(el("summary","기간 선택"),filter);
  let filtered=items;
- let reportRequest=0;
  const summary=el("div",null,"finance-summary");
  const tableHost=el("div");
  const actionHost=el("div",null,"module-tools");
@@ -2088,7 +2087,7 @@ async function renderFinance(selectedPeriod={}){
   root.append(act("＋ 새 거래 등록","button-primary",()=>openFinanceEntry().catch(error=>moduleMsg(error.message))));
  }
  async function openFinanceEntry(p){
-  if(!canOperate("finance",p?"update":"create")||root.querySelector(".finance-entry-dialog"))return;
+  if(!canOperate("finance",p?"update":"create")||root.querySelector(".finance-entry-dialog[open]"))return;
   const dialog=el("dialog",null,"dialog finance-entry-dialog");
   const title=el("h2",p?"거래 수정":"새 거래 등록");
   title.id="finance-entry-title";
@@ -2153,46 +2152,89 @@ async function renderFinance(selectedPeriod={}){
   dialog.showModal();
  }
  root.append(filterPanel,tableHost,exportPanel);
+ function openTransaction(transaction){
+  if(root.querySelector(".finance-transaction-dialog[open]"))return;
+  const dialog=el("dialog",null,"dialog finance-entry-dialog finance-transaction-dialog");
+  const heading=el("div",null,"dialog-head");
+  const title=el("h2",transaction.category);
+  title.id="finance-transaction-title";
+  dialog.setAttribute("aria-labelledby",title.id);
+  const close=act("닫기","button-ghost",()=>dialog.close());
+  heading.append(title,close);
+  const income=transaction.transaction_type==="income";
+  dialog.append(heading,el("p",transaction.transaction_date+" · "+(income?"수입":"지출")+" · "+money(transaction.amount)));
+  if(transaction.description)dialog.append(el("p",transaction.description));
+  const receipt=el("div",null,"finance-transaction-receipt");
+  const status=el("p",null,"muted");
+  status.setAttribute("role","status");
+  receipt.append(status);
+  dialog.append(receipt);
+  const actions=el("div",null,"module-tools");
+  if(canOperate("finance","update")){
+   actions.append(act("수정","button-ghost",()=>{
+    dialog.close();
+    openFinanceEntry(transaction).catch(error=>moduleMsg(error.message));
+   }));
+  }
+  if(canOperate("finance","delete")){
+   const remove=act("삭제","button-danger",async()=>{
+    if(!confirm("이 거래를 삭제할까요?"))return;
+    setBusy(remove,true,"삭제 중…");
+    try{
+     const q=await supabase.from("finance_transactions").delete().eq("organization_id",organization.id).eq("id",transaction.id);
+     if(q.error)throw q.error;
+     if(transaction.receipt_path){
+      const rm=await supabase.storage.from("momo-receipts").remove([transaction.receipt_path]);
+      if(rm.error)console.warn("증빙 파일 정리 실패",rm.error.message);
+     }
+     dialog.close();
+     toast("거래 삭제 완료");
+     await renderFinance({from:$("finance-from").value,to:$("finance-to").value}).catch(error=>moduleMsg(error.message));
+    }catch(error){status.textContent=error.message;}
+    finally{setBusy(remove,false);}
+   });
+   actions.append(remove);
+  }
+  if(actions.childElementCount)dialog.append(actions);
+  dialog.addEventListener("close",()=>dialog.remove());
+  root.append(dialog);
+  dialog.showModal();
+  if(!transaction.receipt_path){
+   status.textContent="등록된 증빙서류가 없습니다.";
+   return;
+  }
+  status.textContent="증빙서류를 불러오는 중…";
+  supabase.storage.from("momo-receipts").createSignedUrl(transaction.receipt_path,3600).then(({data,error})=>{
+   if(error||!data?.signedUrl){status.textContent="증빙서류를 열 수 없습니다.";return;}
+   if(!dialog.open)return;
+   const link=el("a","증빙서류 보기","button button-primary");
+   link.href=data.signedUrl;
+   link.target="_blank";
+   link.rel="noopener noreferrer";
+   receipt.replaceChildren(link);
+  }).catch(()=>{status.textContent="증빙서류를 열 수 없습니다.";});
+ }
+
  async function renderReport(from="",to=""){
-  const request=++reportRequest;
   filtered=items.filter(p=>(!from||p.transaction_date>=from)&&(!to||p.transaction_date<=to));
   const inc=filtered.filter(x=>x.transaction_type==="income").reduce((s,x)=>s+Number(x.amount),0);
   const out=filtered.filter(x=>x.transaction_type==="expense").reduce((s,x)=>s+Number(x.amount),0);
   summary.replaceChildren();
   [["총 수입",money(inc)],["총 지출",money(out)],["순수지",money(inc-out)]].forEach(a=>{const d=el("div");d.append(el("small",a[0]),el("strong",a[1]));summary.append(d);});
-  const rows=await Promise.all(filtered.map(async p=>{
-   const actions=el("div",null,"module-actions");
-   if(canOperate("finance","update") || canOperate("finance","delete")){
-    if(canOperate("finance","update"))actions.append(act("수정","button-ghost",()=>openFinanceEntry(p).catch(error=>moduleMsg(error.message))));
-    if(canOperate("finance","delete"))actions.append(act("삭제","button-danger",async()=>{
-     if(!confirm("이 거래를 삭제할까요?"))return;
-     const q=await supabase.from("finance_transactions").delete().eq("organization_id",selectedOrg.id).eq("id",p.id);
-     if(q.error){moduleMsg(q.error.message);return;}
-     if(p.receipt_path){const rm=await supabase.storage.from("momo-receipts").remove([p.receipt_path]);if(rm.error)console.warn("증빙 파일 정리 실패",rm.error.message);}
-     toast("거래 삭제 완료");await renderFinance();
-    }));
+  if(filtered.length){
+   const list=el("ul",null,"finance-transaction-list");
+   for(const transaction of filtered){
+    const income=transaction.transaction_type==="income";
+    const row=el("li");
+    const button=act(null,"finance-transaction-button",()=>openTransaction(transaction));
+    const info=el("span",null,"finance-transaction-info");
+    info.append(el("strong",transaction.category),el("small",transaction.transaction_date+" · "+(income?"수입":"지출")));
+    const amount=el("span",money(transaction.amount),"finance-transaction-amount");
+    button.append(info,amount);
+    row.append(button);
+    list.append(row);
    }
-   let receipt="-";
-   if(p.receipt_path){
-    const signed=await supabase.storage.from("momo-receipts").createSignedUrl(p.receipt_path,3600);
-    if(!signed.error){const link=el("a","증빙 보기");link.href=signed.data.signedUrl;link.target="_blank";link.rel="noopener noreferrer";link.className="receipt-link";receipt=link;}
-   }
-   return[p.transaction_date,p.transaction_type==="income"?"수입":"지출",p.category,money(p.amount),p.description||"",receipt,actions];
-  }));
-  if(request!==reportRequest)return;
-  if(rows.length){
-   const headers=["날짜","구분","항목","금액","내용","증빙","관리"];
-   const table=makeTable(headers,rows);
-   table.classList.add("member-list","finance-mobile-list");
-   for(const row of table.querySelectorAll("tbody tr")){
-    Array.from(row.cells).forEach((cell,index)=>{
-     cell.dataset.memberLabel=headers[index];
-     if((index===4&&!cell.textContent) || (index===5&&cell.textContent==="-") || (index===6&&!cell.firstElementChild?.childElementCount)){
-      cell.classList.add("finance-mobile-empty");
-     }
-    });
-   }
-   tableHost.replaceChildren(table);
+   tableHost.replaceChildren(list);
   }else tableHost.replaceChildren(el("p","이 기간에 등록된 거래가 없습니다.","muted"));
   actionHost.replaceChildren(
    act("재정 거래 CSV 다운로드","button-ghost",()=>downloadCsv("모모_재정거래.csv",["날짜","구분","항목","금액","내용"],filtered.map(p=>[p.transaction_date,p.transaction_type==="income"?"수입":"지출",p.category,p.amount,p.description||""]))),
