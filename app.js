@@ -1782,16 +1782,7 @@ async function renderPeople(editId){
  const tools=el("div",null,"module-tools");
  const memberHeaders=["졸업기수","이름","전화번호","회원등급","회비방식"];
  const memberRows=people.map(p=>[p.graduation_cohort??"",p.full_name,p.phone||"",p.member_grade,p.payment_plan]);
- function memberExcelButton(label,filename,rows){
-  const button=act(label,"button-ghost",async()=>{
-   setBusy(button,true,"엑셀 만드는 중…");
-   try{await downloadExcel(filename,memberHeaders,rows);}
-   catch(error){moduleMsg(error.message);}
-   finally{setBusy(button,false);}
-  });
-  return button;
- }
- tools.append(memberExcelButton("회원 명단 엑셀 다운로드","모모_회원명단.xlsx",memberRows),
+ tools.append(excelDownloadButton("회원 명단 엑셀 다운로드",()=>downloadExcel("모모_회원명단.xlsx",memberHeaders,memberRows)),
   act("회원 명단 CSV 다운로드","button-ghost",()=>downloadCsv("모모_회원명단.csv",memberHeaders,memberRows)));
  if(registrationPanel){
   const register=act("회원 등록","button-primary",()=>{
@@ -1807,7 +1798,7 @@ async function renderPeople(editId){
   const preview=el("section",null,"custom-record-card");
   preview.hidden=true;
   importTools.append(
-   memberExcelButton("회원 등록 엑셀 양식","모모_회원등록양식.xlsx",[]),
+   excelDownloadButton("회원 등록 엑셀 양식",()=>downloadExcel("모모_회원등록양식.xlsx",memberHeaders,[])),
    act("회원 등록 CSV 양식","button-ghost",()=>downloadCsv("모모_회원등록양식.csv",memberHeaders,[])),
    pick,fileInput
   );
@@ -2072,7 +2063,15 @@ async function renderDues(){
    ...Array.from({length:12},(_,i)=>dues.payment_plan==="monthly"?(dues.monthly_paid?.[String(i+1)]?"완납":"미납"):"")
   ]);
   if(canSave)actions.append(save);
-  actions.append(act("회비 납부 현황 CSV 다운로드","button-ghost",()=>downloadCsv("모모_회비납부현황_"+year+".csv",["회원","납부방식","연납 완납",...Array.from({length:12},(_,i)=>(i+1)+"월")],exportRows)));
+  const duesHeaders=["회원","납부방식","연납 완납",...Array.from({length:12},(_,i)=>(i+1)+"월")];
+  const duesFilename="모모_회비납부현황_"+year;
+  actions.append(
+   excelDownloadButton("회비 현황 엑셀 다운로드",()=>{
+    if(pendingChanges.size)throw new Error("변경한 납부 현황을 먼저 저장해 주세요.");
+    return downloadExcel(duesFilename+".xlsx",duesHeaders,exportRows);
+   }),
+   act("회비 납부 현황 CSV 다운로드","button-ghost",()=>downloadCsv(duesFilename+".csv",duesHeaders,exportRows))
+  );
   host.append(navigation,actions,panel);
   status.textContent=year+"년 회비 현황";
  }
@@ -2321,14 +2320,23 @@ async function renderFinance(selectedPeriod={}){
   }
   showType(groups.find(group=>group.key===activeType));
   tableHost.replaceChildren(navigation,panel);
+  const transactionHeaders=["날짜","구분","항목","금액","내용"];
+  const transactionRows=filtered.map(p=>[p.transaction_date,p.transaction_type==="income"?"수입":"지출",p.category,Number(p.amount),p.description||""]);
+  const rangeLabel=(from||to)?((from||"시작일 미지정")+" ~ "+(to||"종료일 미지정")):"전체 기간";
   actionHost.replaceChildren(
-   act("재정 거래 CSV 다운로드","button-ghost",()=>downloadCsv("모모_재정거래.csv",["날짜","구분","항목","금액","내용"],filtered.map(p=>[p.transaction_date,p.transaction_type==="income"?"수입":"지출",p.category,p.amount,p.description||""]))),
+   excelDownloadButton("재정 거래 엑셀 다운로드",()=>downloadExcel(
+    "모모_재정거래_"+(from||"시작")+"_"+(to||"종료")+".xlsx",
+    transactionHeaders,transactionRows,{
+     sheetName:"거래 내역",
+     extraSheets:[{name:"기간 결산",rows:[["조회 기간",rangeLabel],["총 수입",inc],["총 지출",out],["순수지",inc-out]]}]
+    }
+   )),
+   act("재정 거래 CSV 다운로드","button-ghost",()=>downloadCsv("모모_재정거래.csv",transactionHeaders,transactionRows)),
    act("기간별 결산 PDF 인쇄","button-primary",()=>{
     const win=window.open("","_blank");
     if(!win){moduleMsg("팝업이 차단되었습니다. 이 사이트의 팝업을 허용한 뒤 다시 시도해 주세요.");return;}
-    const range=(from||to)?((from||"시작일 미지정")+" ~ "+(to||"종료일 미지정")):"전체 기간";
     const body=filtered.map(p=>"<tr><td>"+escapeReportText(p.transaction_date)+"</td><td>"+(p.transaction_type==="income"?"수입":"지출")+"</td><td>"+escapeReportText(p.category)+"</td><td class='num'>"+escapeReportText(money(p.amount))+"</td><td>"+escapeReportText(p.description||"")+"</td></tr>").join("");
-    win.document.write("<!doctype html><html lang='ko'><meta charset='utf-8'><title>모모 재정 결산</title><style>body{font-family:Arial,sans-serif;padding:28px;color:#202b3c}h1{margin:0 0 8px}p{color:#566174}.summary{display:flex;gap:28px;margin:24px 0;padding:16px;border:1px solid #ddd}.summary strong{display:block;font-size:20px;margin-top:6px}table{width:100%;border-collapse:collapse;margin-top:18px;font-size:12px}th,td{padding:9px;border:1px solid #ddd;text-align:left}.num{text-align:right}@media print{button{display:none}}</style><h1>"+escapeReportText(selectedOrg.name)+" 재정 결산</h1><p>조회 기간: "+escapeReportText(range)+"</p><section class='summary'><div>총 수입<strong>"+escapeReportText(money(inc))+"</strong></div><div>총 지출<strong>"+escapeReportText(money(out))+"</strong></div><div>순수지<strong>"+escapeReportText(money(inc-out))+"</strong></div></section><table><thead><tr><th>날짜</th><th>구분</th><th>항목</th><th>금액</th><th>내용</th></tr></thead><tbody>"+body+"</tbody></table><p>모모 · 모두의 모임</p></html>");
+    win.document.write("<!doctype html><html lang='ko'><meta charset='utf-8'><title>모모 재정 결산</title><style>body{font-family:Arial,sans-serif;padding:28px;color:#202b3c}h1{margin:0 0 8px}p{color:#566174}.summary{display:flex;gap:28px;margin:24px 0;padding:16px;border:1px solid #ddd}.summary strong{display:block;font-size:20px;margin-top:6px}table{width:100%;border-collapse:collapse;margin-top:18px;font-size:12px}th,td{padding:9px;border:1px solid #ddd;text-align:left}.num{text-align:right}@media print{button{display:none}}</style><h1>"+escapeReportText(selectedOrg.name)+" 재정 결산</h1><p>조회 기간: "+escapeReportText(rangeLabel)+"</p><section class='summary'><div>총 수입<strong>"+escapeReportText(money(inc))+"</strong></div><div>총 지출<strong>"+escapeReportText(money(out))+"</strong></div><div>순수지<strong>"+escapeReportText(money(inc-out))+"</strong></div></section><table><thead><tr><th>날짜</th><th>구분</th><th>항목</th><th>금액</th><th>내용</th></tr></thead><tbody>"+body+"</tbody></table><p>모모 · 모두의 모임</p></html>");
     win.document.close();win.focus();setTimeout(()=>win.print(),350);
    })
   );
@@ -2340,11 +2348,24 @@ async function loadExcelLibrary(){
  catch{throw new Error("엑셀 기능을 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.");}
 }
 
-async function downloadExcel(filename,headers,rows){
+function excelDownloadButton(label,download){
+ const button=act(label,"button-ghost",async()=>{
+  setBusy(button,true,"엑셀 만드는 중…");
+  try{await download();}
+  catch(error){moduleMsg(error.message);}
+  finally{setBusy(button,false);}
+ });
+ return button;
+}
+
+async function downloadExcel(filename,headers,rows,{sheetName="명단",extraSheets=[]}={}){
  const excel=await loadExcelLibrary();
  const book=excel.utils.book_new();
  const sheet=excel.utils.aoa_to_sheet([headers,...rows]);
- excel.utils.book_append_sheet(book,sheet,"명단");
+ excel.utils.book_append_sheet(book,sheet,sheetName);
+ for(const {name,rows:sheetRows} of extraSheets){
+  excel.utils.book_append_sheet(book,excel.utils.aoa_to_sheet(sheetRows),name);
+ }
  excel.writeFile(book,filename);
 }
 
