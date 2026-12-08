@@ -79,7 +79,13 @@ function renderOrganizationModuleChoices(type){
  updateSummary();
 }
 
-function showView(id) { views.forEach(v => $(v).classList.toggle("hidden", v !== id)); $("public-org-directory")?.classList.toggle("hidden", !["auth-view","dashboard-view"].includes(id)); }
+function showView(id) {
+  views.forEach(v => $(v).classList.toggle("hidden", v !== id));
+  const directory = $("public-org-directory");
+  const anchor = id === "dashboard-view" ? $("dashboard-view") : id === "auth-view" ? $("auth-view") : null;
+  if (directory && anchor) anchor.insertAdjacentElement("afterend", directory);
+  directory?.classList.toggle("hidden", !["auth-view","dashboard-view"].includes(id));
+}
 function message(id, text, ok=false) { const el = $(id); el.textContent = text; el.style.color = ok ? "#31845c" : "#b34a3c"; }
 function toast(text) { const el = $("toast"); el.textContent = text; el.classList.add("show"); setTimeout(() => el.classList.remove("show"), 2600); }
 function setBusy(button, busy, label) {
