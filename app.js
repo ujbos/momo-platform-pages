@@ -1873,9 +1873,136 @@ async function sendOrganizationEventNotification(type,title,body,targetId=null) 
  }
 }
 async function renderDues(){
- const root=$("module-content");root.replaceChildren();const people=await peopleList();const year=makeField("납부 연도","dues-year","number",new Date().getFullYear());root.append(year);const host=el("div");root.append(host);
- async function load(){const y=Number($("dues-year").value);const r=await supabase.from("organization_dues").select("person_id,payment_plan,annual_paid,monthly_paid").eq("organization_id",selectedOrg.id).eq("dues_year",y);if(r.error)throw r.error;const map=new Map((r.data||[]).map(x=>[x.person_id,x]));const rows=people.map(p=>{const d=map.get(p.id)||{payment_plan:p.payment_plan||"annual",annual_paid:false,monthly_paid:{}};const c=el("div",null,"dues-controls");if(d.payment_plan==="annual"){const cb=el("input");cb.type="checkbox";cb.checked=!!d.annual_paid;cb.disabled=!(canOperate("dues","create") && canOperate("dues","update"));cb.dataset.annual="1";const l=el("label","완납");l.prepend(cb);c.append(l);}else if(d.payment_plan==="monthly"){for(let m=1;m<=12;m++){const cb=el("input");cb.type="checkbox";cb.checked=!!d.monthly_paid?.[String(m)];cb.disabled=!canOperate("dues");cb.dataset.month=String(m);const l=el("label",m+"월");l.prepend(cb);c.append(l);}}else c.textContent="회비 제외";return[p.full_name,d.payment_plan==="annual"?"연납":d.payment_plan==="monthly"?"월납":"제외",c];});host.replaceChildren(makeTable(["회원","납부 방식","납부 확인"],rows));const exportRows=people.map(p=>{const d=map.get(p.id)||{payment_plan:p.payment_plan||"annual",annual_paid:false,monthly_paid:{}};return [p.full_name,d.payment_plan==="annual"?"연납":d.payment_plan==="monthly"?"월납":"회비 제외",d.payment_plan==="annual"?(d.annual_paid?"완납":"미납"):"",...Array.from({length:12},(_,i)=>d.payment_plan==="monthly"?(d.monthly_paid?.[String(i+1)]?"완납":"미납"):"")];});host.append(act("회비 납부 현황 CSV 다운로드","button-ghost",()=>downloadCsv("모모_회비납부현황_"+y+".csv",["회원","납부방식","연납 완납",...Array.from({length:12},(_,i)=>(i+1)+"월")],exportRows)));if(canOperate("dues","create") && canOperate("dues","update"))host.append(act("납부 현황 저장","button-primary",async ev=>{const b=ev.currentTarget;setBusy(b,true,"저장 중…");try{const records=[...host.querySelectorAll("tbody tr")].map((tr,i)=>{const p=people[i],d=map.get(p.id)||{payment_plan:p.payment_plan||"annual",monthly_paid:{}};let annual_paid=!!d.annual_paid;const monthly_paid={...(d.monthly_paid||{})};tr.querySelectorAll("input").forEach(cb=>{if(cb.dataset.annual)annual_paid=cb.checked;else monthly_paid[cb.dataset.month]=cb.checked;});return{organization_id:selectedOrg.id,person_id:p.id,dues_year:y,payment_plan:d.payment_plan,annual_paid,monthly_paid,updated_by:currentUserId,updated_at:new Date().toISOString()};});const q=await supabase.from("organization_dues").upsert(records,{onConflict:"organization_id,person_id,dues_year"});if(q.error)throw q.error;await sendOrganizationEventNotification("dues","회비 납부 현황 변경",y+"년 회비 납부 현황이 업데이트되었습니다.");toast("회비 납부 현황 저장 완료");await load();}catch(e){moduleMsg(e.message);}finally{setBusy(b,false);}}));}
- $("dues-year").addEventListener("change",()=>load().catch(e=>moduleMsg(e.message)));await load();
+ const root=$("module-content");
+ root.replaceChildren();
+ const organizationId=selectedOrg.id;
+ const people=await peopleList();
+ const canSave=canOperate("dues","create") && canOperate("dues","update");
+ const yearField=makeField("납부 연도","dues-year","number",new Date().getFullYear());
+ const yearInput=yearField.querySelector("input");
+ yearInput.min="1";
+ yearInput.max="9999";
+ yearInput.required=true;
+ const status=el("p",null,"muted");
+ status.setAttribute("role","status");
+ const host=el("div");
+ root.append(yearField,status,host);
+ let requestNumber=0;
+ let displayedYear=Number(yearInput.value);
+ let pendingChanges=new Map();
+
+ async function load(){
+  const year=yearInput.valueAsNumber;
+  if(!yearInput.checkValidity()||!Number.isInteger(year)){
+   status.textContent="올바른 납부 연도를 입력해 주세요.";
+   return;
+  }
+  const request=++requestNumber;
+  pendingChanges=new Map();
+  status.textContent=year+"년 회비 현황을 불러오는 중…";
+  host.replaceChildren();
+  const result=await supabase.from("organization_dues")
+   .select("person_id,payment_plan,annual_paid,monthly_paid")
+   .eq("organization_id",organizationId).eq("dues_year",year);
+  if(request!==requestNumber||selectedOrg?.id!==organizationId)return;
+  if(result.error){status.textContent="회비 현황을 불러오지 못했습니다.";moduleMsg(result.error.message);return;}
+  displayedYear=year;
+  const stored=new Map((result.data||[]).map(row=>[row.person_id,row]));
+  const members=people.map(person=>({
+   person,
+   dues:stored.get(person.id)||{payment_plan:person.payment_plan||"annual",annual_paid:false,monthly_paid:{}},
+   controls:[]
+  }));
+  const actions=el("div",null,"module-tools");
+  const save=act("납부 현황 저장","button-primary",async()=>{
+   if(!canSave||!pendingChanges.size||selectedOrg?.id!==organizationId)return;
+   setBusy(save,true,"저장 중…");
+   yearInput.disabled=true;
+   for(const member of members)for(const input of member.controls)input.disabled=true;
+   status.textContent="변경한 회비 내역을 저장하고 있습니다…";
+   try{
+    const updatedAt=new Date().toISOString();
+    const records=[...pendingChanges.values()].map(record=>({
+     ...record,organization_id:organizationId,dues_year:year,updated_by:currentUserId,updated_at:updatedAt
+    }));
+    const q=await supabase.from("organization_dues").upsert(records,{onConflict:"organization_id,person_id,dues_year"});
+    if(q.error)throw q.error;
+    pendingChanges.clear();
+    await sendOrganizationEventNotification("dues","회비 납부 현황 변경",year+"년 회비 납부 현황이 업데이트되었습니다.");
+    await load();
+    if(displayedYear===year && !pendingChanges.size && status.textContent===year+"년 회비 현황"){
+     status.textContent=records.length+"명의 납부 내역을 저장했습니다.";
+    }
+   }catch(error){
+    status.textContent="저장하지 못했습니다. 다시 시도해 주세요.";
+    moduleMsg(error.message);
+   }finally{
+    yearInput.disabled=false;
+    setBusy(save,false);
+    save.disabled=!pendingChanges.size;
+    for(const member of members)for(const input of member.controls)input.disabled=!canSave;
+   }
+  });
+  save.disabled=true;
+  const headers=["회원","납부 방식","납부 확인"];
+  const rows=members.map(member=>{
+   const {person,dues,controls}=member;
+   const payment=el("div",null,"dues-controls");
+   const annual=dues.payment_plan==="annual";
+   const monthly=dues.payment_plan==="monthly";
+   const makeCheck=(label,checked)=>{
+    const input=el("input");
+    input.type="checkbox";
+    input.checked=checked;
+    input.disabled=!canSave;
+    const item=el("label",label);
+    item.prepend(input);
+    controls.push(input);
+    payment.append(item);
+    input.addEventListener("change",()=>{
+     const before=dues.monthly_paid||{};
+     const monthlyPaid={...before};
+     if(monthly)controls.forEach((control,index)=>{monthlyPaid[String(index+1)]=control.checked;});
+     const annualPaid=annual?controls[0].checked:!!dues.annual_paid;
+     const changed=annual?annualPaid!==!!dues.annual_paid:controls.some((control,index)=>control.checked!==!!before[String(index+1)]);
+     if(changed)pendingChanges.set(person.id,{person_id:person.id,payment_plan:dues.payment_plan,annual_paid:annualPaid,monthly_paid:monthlyPaid});
+     else pendingChanges.delete(person.id);
+     save.disabled=!pendingChanges.size;
+     status.textContent=pendingChanges.size?pendingChanges.size+"명의 변경 내용이 저장되지 않았습니다.":year+"년 회비 현황";
+    });
+   };
+   if(annual)makeCheck("완납",!!dues.annual_paid);
+   else if(monthly){
+    for(let month=1;month<=12;month++)makeCheck(month+"월",!!dues.monthly_paid?.[String(month)]);
+   }else payment.textContent="회비 제외";
+   return [person.full_name,annual?"연납":monthly?"월납":"제외",payment];
+  });
+  if(rows.length){
+   const list=makeTable(headers,rows);
+   list.classList.add("member-list","dues-list");
+   for(const row of list.querySelectorAll("tbody tr")){
+    Array.from(row.cells).forEach((cell,index)=>{cell.dataset.memberLabel=index===0?"이름":headers[index];});
+   }
+   host.append(list);
+  }else host.append(el("p","등록된 회원이 없습니다.","muted"));
+  const exportRows=members.map(({person,dues})=>[
+   person.full_name,dues.payment_plan==="annual"?"연납":dues.payment_plan==="monthly"?"월납":"회비 제외",
+   dues.payment_plan==="annual"?(dues.annual_paid?"완납":"미납"):"",
+   ...Array.from({length:12},(_,i)=>dues.payment_plan==="monthly"?(dues.monthly_paid?.[String(i+1)]?"완납":"미납"):"")
+  ]);
+  if(canSave)actions.append(save);
+  actions.append(act("회비 납부 현황 CSV 다운로드","button-ghost",()=>downloadCsv("모모_회비납부현황_"+year+".csv",["회원","납부방식","연납 완납",...Array.from({length:12},(_,i)=>(i+1)+"월")],exportRows)));
+  host.append(actions);
+  status.textContent=year+"년 회비 현황";
+ }
+ yearInput.addEventListener("change",()=>{
+  if(pendingChanges.size&&!confirm("저장하지 않은 변경 내용이 있습니다. 다른 연도를 볼까요?")){
+   yearInput.value=String(displayedYear);
+   return;
+  }
+  load().catch(error=>moduleMsg(error.message));
+ });
+ await load();
 }
 function escapeReportText(value){
  return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
