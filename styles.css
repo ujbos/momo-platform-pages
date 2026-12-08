@@ -693,3 +693,23 @@ input,select,textarea{font-size:16px}
     scroll-margin-block: 12px;
   }
 }
+
+@media (max-width: 680px) {
+  .dues-list td[data-member-label="납부 확인"] {
+    grid-column: 1 / -1;
+  }
+
+  .dues-list .dues-controls {
+    max-width: none;
+    gap: 6px;
+  }
+
+  .dues-list .dues-controls label {
+    gap: 6px;
+    min-height: 44px;
+    padding: 0 8px;
+    border: 1px solid #dce4ed;
+    border-radius: 8px;
+    font-size: 14px;
+  }
+}
