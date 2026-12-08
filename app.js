@@ -2491,6 +2491,7 @@ function groupAttendanceTeams(records,people,teamFor){
  }
  for(const [eventId,teams] of teamsByEvent){
   const groups=[...teams].sort(([a],[b])=>a&&b?a.localeCompare(b,"ko"):Number(!a)-Number(!b));
+  for(const [,names] of groups)names.sort((a,b)=>a.localeCompare(b,"ko"));
   teamsByEvent.set(eventId,groups);
  }
  return teamsByEvent;
@@ -2571,10 +2572,16 @@ async function renderAttendance(){
      ?items.map(event=>[event.event_date,event.title,event.count?"저장됨":"미저장",event.count,event.present,event.count-event.present,event.count?Math.round(event.present/event.count*100):""])
      :items.map(member=>[member.position,member.name,member.present,member.count,member.rate]);
     const suffix=historyView?"전체":settings.period_start+"_"+settings.period_end;
-    return downloadExcel("모모_"+title.replaceAll(" ","_")+"_"+suffix+".xlsx",headers,rows,{
-     sheetName:title,
-     extraSheets:[{name:"조회 기준",rows:[["구분",title],["조회 범위",scope]]}]
-    });
+    const criteria=[["구분",title],["조회 범위",scope]];
+    const extraSheets=[{name:"조회 기준",rows:criteria}];
+    if(historyView&&report.teamsByEvent?.size){
+     const teamRows=items.flatMap(event=>(report.teamsByEvent.get(event.id)||[]).map(([team,names])=>[
+      event.event_date,event.title,team||"팀 미지정",names.length,names.join(", ")
+     ]));
+     extraSheets.unshift({name:"팀별 참석자",rows:[["행사일","행사명","팀","참석 인원","참석자"],...teamRows]});
+     criteria.push(["팀 배정 기준","현재 팀 배정"]);
+    }
+    return downloadExcel("모모_"+title.replaceAll(" ","_")+"_"+suffix+".xlsx",headers,rows,{sheetName:title,extraSheets});
    },error=>{downloadStatus.textContent=error;});
    const exportActions=el("div",null,"module-tools");
    exportActions.append(exportButton);
@@ -2601,7 +2608,7 @@ async function renderAttendance(){
        for(const [team,names] of teams){
         const group=el("p");
         group.append(el("strong",(team||"팀 미지정")+" · "+names.length+"명"),
-         el("small",names.length?[...names].sort((a,b)=>a.localeCompare(b,"ko")).join(", "):"참석자 없음"));
+         el("small",names.length?names.join(", "):"참석자 없음"));
         teamList.append(group);
        }
       });
