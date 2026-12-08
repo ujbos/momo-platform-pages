@@ -2497,7 +2497,7 @@ async function renderAttendance(){
  const organizationId=selectedOrg.id;
  root.replaceChildren();
  const [events,allPeople,settingsResult]=await Promise.all([
-  loadAttendancePages(()=>supabase.from("attendance_events").select("id,event_date,title")
+  loadAttendancePages(()=>supabase.from("attendance_events").select("id,event_date,title,description")
    .eq("organization_id",organizationId).order("event_date",{ascending:false}).order("created_at",{ascending:false}).order("id")),
   loadAttendancePages(()=>supabase.from("organization_people").select("id,full_name,is_active")
    .eq("organization_id",organizationId).order("graduation_cohort",{nullsFirst:false}).order("full_name").order("id")),
@@ -2689,51 +2689,62 @@ async function renderAttendance(){
   return true;
  }
  const actions=el("div",null,"module-tools");
- if(canOperate("attendance","create")){
-  actions.append(act("＋ 새 행사 등록","button-primary",()=>{
-   if(savingAttendance)return;
-   if(hasChanges&&!confirm("저장하지 않은 출석 체크가 있습니다. 새 행사를 등록할까요?"))return;
-   const dialog=el("dialog",null,"dialog attendance-entry-dialog");
-   const heading=el("div",null,"dialog-head");
-   const title=el("h2","새 행사 등록");
-   title.id="attendance-entry-title";
-   dialog.setAttribute("aria-labelledby",title.id);
-   const close=act("닫기","button-ghost",()=>closeModuleDialog(dialog));
-   heading.append(title,close);
-   const form=makeForm("event-form","행사 등록");
-   const date=makeField("행사 날짜","a-date","date",localToday());
-   const name=makeField("행사명 (선택)","a-title","text","","비워두면 날짜가 제목이 됩니다");
-   const description=makeField("내용 (선택)","a-desc","text","","");
-   const message=el("p",null,"message");
-   message.setAttribute("role","status");
-   form.prepend(date,name,description);
-   form.addEventListener("submit",async event=>{
-    event.preventDefault();
+ function openEventForm(existing=null){
+  const operation=existing?"update":"create";
+  const label=existing?"행사 정보 수정":"새 행사 등록";
+  if(savingAttendance||!canOperate("attendance",operation))return;
+  if(hasChanges&&!confirm("저장하지 않은 출석 체크가 있습니다. "+label+"을 계속할까요?"))return;
+  const {dialog,content,close}=attendanceDialog(label,"attendance-event-dialog");
+  const form=makeForm("event-form",existing?"변경사항 저장":"행사 등록");
+  const date=makeField("행사 날짜","a-date","date",existing?.event_date||localToday());
+  const eventTitle=existing?.title===existing?.event_date?"":existing?.title||"";
+  const name=makeField("행사명 (선택)","a-title","text",eventTitle,"비워두면 날짜가 제목이 됩니다");
+  const description=makeField("내용 (선택)","a-desc","text",existing?.description||"","");
+  const message=el("p",null,"message");
+  message.setAttribute("role","status");
+  form.prepend(date,name,description);
+  async function refreshAfterSave(){
+   if(activeModule!=="attendance"||selectedOrg?.id!==organizationId||!$("module-dialog").open)return;
+   try{await renderAttendance();}
+   catch(error){moduleMsg("행사는 저장됐지만 출석 화면을 새로 불러오지 못했습니다. "+error.message);}
+  }
+  form.addEventListener("submit",async event=>{
+   event.preventDefault();
+   const button=form.querySelector('[type="submit"]');
+   if(button.disabled||selectedOrg?.id!==organizationId||!canOperate("attendance",operation))return;
+   const eventDate=date.querySelector("input").value;
+   if(!eventDate){message.textContent="행사 날짜를 입력해 주세요.";return;}
+   setBusy(button,true,existing?"저장 중…":"등록 중…");
+   close.disabled=true;
+   message.textContent="";
+   try{
+    const values={
+     event_date:eventDate,
+     title:name.querySelector("input").value.trim()||eventDate,
+     description:description.querySelector("input").value.trim()||null
+    };
+    const table=supabase.from("attendance_events");
+    const query=existing
+     ?table.update(values).eq("organization_id",organizationId).eq("id",existing.id)
+     :table.insert({...values,organization_id:organizationId,created_by:currentUserId});
+    const result=await query.select("id").single();
+    if(result.error)throw result.error;
     if(selectedOrg?.id!==organizationId)return;
-    const button=form.querySelector('[type="submit"]');
-    setBusy(button,true,"등록 중…");
-    close.disabled=true;
-    message.textContent="";
-    try{
-     const data={organization_id:organizationId,event_date:date.querySelector("input").value,title:name.querySelector("input").value.trim(),description:description.querySelector("input").value.trim()||null,created_by:currentUserId};
-     if(!data.event_date)throw new Error("행사 날짜를 입력해 주세요.");
-     if(!data.title)data.title=data.event_date;
-     const q=await supabase.from("attendance_events").insert(data).select("id").single();
-     if(q.error)throw q.error;
-     activeAttendanceEvent=q.data.id;
-     if(dialog.open)closeModuleDialog(dialog);
-     toast("행사를 등록했습니다.");
-     if(activeModule==="attendance"&&selectedOrg?.id===organizationId&&$("module-dialog").open)await renderAttendance();
-    }catch(error){message.textContent=error.message;}
-    finally{setBusy(button,false);close.disabled=false;}
-   });
-   dialog.addEventListener("cancel",event=>{if(close.disabled)event.preventDefault();});
-   dialog.addEventListener("close",()=>dialog.remove());
-   dialog.append(heading,message,form);
-   root.append(dialog);
-   if(!openModuleDialog(dialog))dialog.remove();
-  }));
+    activeAttendanceEvent=result.data.id;
+    toast(existing?"행사 정보를 수정했습니다.":"행사를 등록했습니다.");
+    if(dialog.open){
+     dialog.addEventListener("close",refreshAfterSave,{once:true});
+     closeModuleDialog(dialog);
+    }else await refreshAfterSave();
+   }catch(error){message.textContent=error.message;}
+   finally{setBusy(button,false);close.disabled=false;}
+  });
+  dialog.addEventListener("cancel",event=>{if(close.disabled)event.preventDefault();});
+  content.append(message,form);
+  root.append(dialog);
+  if(!openModuleDialog(dialog))dialog.remove();
  }
+ if(canOperate("attendance","create"))actions.append(act("＋ 새 행사 등록","button-primary",()=>openEventForm()));
  if(!events.length){
   root.append(el("p","등록된 행사가 없습니다.","muted"),actions);
   return;
@@ -2741,6 +2752,12 @@ async function renderAttendance(){
  const selectedEvent=events.find(event=>event.id===activeAttendanceEvent)||events[0];
  const picker=makeSelect("행사 선택","a-event",events.map(event=>[event.id,event.event_date+" · "+event.title]),selectedEvent.id);
  const select=picker.querySelector("select");
+ if(canOperate("attendance","update")){
+  actions.append(act("행사 정보 수정","button-ghost",()=>{
+   const event=events.find(item=>item.id===select.value);
+   if(event)openEventForm(event);
+  }));
+ }
  const summary=el("p",null,"attendance-summary");
  const host=el("div");
  summary.setAttribute("role","status");
