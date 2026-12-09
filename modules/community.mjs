@@ -1,4 +1,4 @@
-export function createCommunityModules({ $, el, act, makeForm, makeField, makeTextArea, makeSelect, loadPagedRows, canManageOrg, getContext, supabase, moduleMsg, localToday, safeExternalUrl, accountNickname, callMemberManager, setBusy, money, memberTerms, openSocialShare }) {
+export function createCommunityModules({ $, el, act, makeForm, makeField, makeTextArea, makeSelect, loadPagedRows, canManageOrg, getContext, supabase, moduleMsg, localToday, safeExternalUrl, accountNickname, callMemberManager, setBusy, money, memberTerms, openSocialShare, rosterName }) {
  function context(key) {
   const {org,userId}=getContext();
   const root=$("module-content");
@@ -817,5 +817,13 @@ export function createCommunityModules({ $, el, act, makeForm, makeField, makeTe
    moduleMsg,localToday,loadPagedRows,accountNickname,openSocialShare});
  }
 
- return {scripture:renderScripture,subgroups:renderSubgroups,activity_handover:renderActivityHandover,duty_roster:renderDutyRoster,volunteer_hours:renderVolunteerHours,study:renderStudy,welcome_guide:renderWelcomeGuide,member_care:renderMemberCare,resource_booking:renderResourceBooking};
+ async function renderClassPasses(){
+  const moduleContext=context("class_passes");
+  loading(moduleContext.root,"수업 이용권을");
+  const {openClassPasses}=await import("./class-passes.mjs?v=20261209-class-passes");
+  if(!moduleContext.current())return;
+  await openClassPasses({...moduleContext,el,act,makeSelect,makeField,loadPagedRows,localToday,rosterName,moduleMsg});
+ }
+
+ return {class_passes:renderClassPasses,scripture:renderScripture,subgroups:renderSubgroups,activity_handover:renderActivityHandover,duty_roster:renderDutyRoster,volunteer_hours:renderVolunteerHours,study:renderStudy,welcome_guide:renderWelcomeGuide,member_care:renderMemberCare,resource_booking:renderResourceBooking};
 }
