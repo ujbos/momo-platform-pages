@@ -843,25 +843,38 @@ function renderOrganizations() {
   });
 }
 
+function orderedModuleKeys(keys,storedOrder){
+ const remaining=new Set(keys);
+ const result=[];
+ for(const key of Array.isArray(storedOrder)?storedOrder:[]){
+  if(remaining.delete(key))result.push(key);
+ }
+ return result.concat([...remaining]);
+}
+
 async function renderOrganizationModules(org){
  const [{data:rows,error},{data:customRows,error:customError}]=await Promise.all([
   supabase.from("organization_modules").select("module_key,enabled,settings").eq("organization_id",org.id).order("module_key"),
   supabase.from("organization_custom_modules").select("id,module_key,title,description,icon,sort_order").eq("organization_id",org.id).eq("is_active",true).order("sort_order").order("created_at")
  ]);
- const map=new Map((rows||[]).map(x=>[x.module_key,x])),grid=$("module-grid");grid.replaceChildren();
+ if(error)throw error;
+ if(selectedOrg?.id!==org.id)return;
+ const map=new Map((rows||[]).map(x=>[x.module_key,x])),grid=$("module-grid");
+ const cards=new Map();
  Object.entries(moduleInfo).forEach(([key,info])=>{
   const row=map.get(key);if(!row?.enabled)return;const cfg=row.settings||{};
   const card=el("article",null,"module-card module-card-active");
   card.append(el("div",cfg.icon||info[0],"module-icon"),el("h3",cfg.title||info[1]),el("p",cfg.description||info[2]));
   card.tabIndex=0;card.setAttribute("role","button");card.addEventListener("click",()=>openModule(key));
-  card.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();openModule(key);}});grid.append(card);
+  card.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();openModule(key);}});cards.set(key,card);
  });
  if(!customError)(customRows||[]).forEach(mod=>{
   const card=el("article",null,"module-card module-card-active custom-module-card");
   card.append(el("div",mod.icon||"📌","module-icon"),el("h3",mod.title),el("p",mod.description||"사용자 정의 관리항목"));
   card.tabIndex=0;card.setAttribute("role","button");card.addEventListener("click",()=>openCustomModule(mod));
-  card.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();openCustomModule(mod);}});grid.append(card);
+  card.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();openCustomModule(mod);}});cards.set("custom:"+mod.id,card);
  });
+ grid.replaceChildren(...orderedModuleKeys(cards.keys(),map.get("members")?.settings?.moduleDisplayOrder).map(key=>cards.get(key)));
  if(org.id==="a3d1fbfc-b556-4292-9544-330e6d5b70ad" && canManageOrg(org)){
   const planned=el("details",null,"module-card");
   planned.style.gridColumn="1 / -1";
@@ -1217,8 +1230,56 @@ function compareModuleVersions(left,right){
  for(let i=0;i<3;i++){if((a[i]||0)>(b[i]||0))return 1;if((a[i]||0)<(b[i]||0))return -1;}
  return 0;
 }
+function setupModuleOrder(host,customModules,storedOrder){
+ const list=$("module-order-list");
+ const controls=()=>[...host.querySelectorAll(".module-setting-row")];
+ let order=Array.isArray(storedOrder)?[...storedOrder]:[];
+ function paint(focusKey=null,direction=0){
+  const labels=new Map();
+  for(const row of controls()){
+   if(!row.querySelector('[data-enabled="1"]').checked)continue;
+   const key=row.dataset.moduleKey;
+   labels.set(key,row.querySelector('[data-title="1"]').value.trim()||moduleInfo[key][1]);
+  }
+  for(const mod of customModules)labels.set("custom:"+mod.id,mod.title);
+  order=orderedModuleKeys(labels.keys(),order);
+  list.replaceChildren();
+  let focus=null;
+  for(const [index,key] of order.entries()){
+   const row=el("li",null,"module-order-row");
+   row.dataset.orderKey=key;
+   const label=labels.get(key);
+   const actions=el("div",null,"module-order-actions");
+   for(const [offset,caption] of [[-1,"↑ 위로"],[1,"↓ 아래로"]]){
+    const target=index+offset;
+    const button=act(caption,"button-ghost",()=>{
+     [order[index],order[target]]=[order[target],order[index]];
+     paint(key,offset);
+    });
+    button.disabled=target<0||target>=order.length;
+    button.setAttribute("aria-label",label+" "+(offset<0?"위로":"아래로"));
+    if(key===focusKey&&!button.disabled&&(offset===direction||!focus))focus=button;
+    actions.append(button);
+   }
+   row.append(el("strong",label),actions);
+   list.append(row);
+  }
+  if(focus)focus.focus();
+  if(focusKey)$("module-order-status").textContent=labels.get(focusKey)+" · "+(order.indexOf(focusKey)+1)+"번째";
+ }
+ for(const row of controls()){
+  row.querySelector('[data-enabled="1"]').addEventListener("change",()=>paint());
+  row.querySelector('[data-title="1"]').addEventListener("input",()=>paint());
+ }
+ paint();
+}
+
 async function loadModuleSettings(){
- const host=$("builtin-module-settings");host.replaceChildren();
+ const host=$("builtin-module-settings");
+ host.replaceChildren();
+ $("module-order-list").replaceChildren();
+ $("module-order-status").textContent="";
+ if($("builtin-module-save"))$("builtin-module-save").disabled=true;
  const search=$("module-market-search"),count=$("module-market-count");
  const {data,error}=await supabase.from("organization_modules").select("module_key,enabled,settings").eq("organization_id",selectedOrg.id).order("module_key");
  if(error)throw error;const map=new Map((data||[]).map(x=>[x.module_key,x]));
@@ -1296,11 +1357,23 @@ async function loadModuleSettings(){
  };
  if(search&&!search.dataset.bound){search.addEventListener("input",updateFilter);search.dataset.bound="1";}
  if(search)search.value="";updateFilter();
- if(!$("builtin-module-save")){const save=act("선택한 모듈 적용","button-primary",async()=>{const b=save;setBusy(b,true,"저장 중…");try{await saveBuiltInModuleSettings();}catch(e){message("module-settings-message",e.message);}finally{setBusy(b,false);}});save.id="builtin-module-save";host.after(save);}
- try{await renderCustomModuleSettings();}
+ if(!$("builtin-module-save")){
+  const save=act("모듈 설정 저장","button-primary",async()=>{
+   setBusy(save,true,"저장 중…");
+   try{await saveBuiltInModuleSettings();}
+   catch(error){message("module-settings-message",error.message);}
+   finally{setBusy(save,false);}
+  });
+  save.id="builtin-module-save";
+  $("module-order-panel").after(save);
+ }
+ let customModules=[];
+ try{customModules=await renderCustomModuleSettings();}
  catch{
   $("custom-module-list").replaceChildren(el("p","사용자 정의 관리항목을 불러오지 못했습니다.","muted"));
  }
+ setupModuleOrder(host,customModules,map.get("members")?.settings?.moduleDisplayOrder);
+ $("builtin-module-save").disabled=false;
 }
 async function renderCustomModuleSettings(){
  const host=$("custom-module-list");host.replaceChildren();
@@ -1319,6 +1392,7 @@ async function renderCustomModuleSettings(){
    await renderCustomModuleSettings();await renderOrganizationModules(selectedOrg);message("module-settings-message","관리항목을 삭제했습니다. 기존 자료는 보관되었습니다.",true);
   }));host.append(row);
  });
+ return data||[];
 }
 function resetCustomModuleForm(){
  $("custom-module-form").reset();$("custom-module-id").value="";$("custom-module-save").textContent="관리항목 추가";$("custom-module-cancel").classList.add("hidden");
@@ -1338,24 +1412,30 @@ $("module-settings-dialog").addEventListener("submit",async e=>{
   const payload={organization_id:selectedOrg.id,title,description:$("custom-module-description").value.trim(),icon:$("custom-module-icon").value,updated_at:new Date().toISOString()};
   const q=id?await supabase.from("organization_custom_modules").update(payload).eq("organization_id",selectedOrg.id).eq("id",id):
    await supabase.from("organization_custom_modules").insert({...payload,module_key:"custom_"+crypto.randomUUID().replace(/-/g,""),created_by:currentUserId});
-  if(q.error)throw q.error;resetCustomModuleForm();await renderCustomModuleSettings();await renderOrganizationModules(selectedOrg);
+  if(q.error)throw q.error;resetCustomModuleForm();await loadModuleSettings();await renderOrganizationModules(selectedOrg);
   message("module-settings-message",id?"관리항목을 수정했습니다.":"새 관리항목을 추가했습니다.",true);
  }catch(e){message("module-settings-message",e.message||"저장하지 못했습니다.");}finally{setBusy(button,false);}
 });
 $("custom-module-cancel").addEventListener("click",resetCustomModuleForm);
 async function saveBuiltInModuleSettings(){
+ if(!selectedOrg||!canConfigureModules(selectedOrg))return;
+ const org=selectedOrg;
+ const order=[...$("module-order-list").children].map(row=>row.dataset.orderKey);
  const rows=[...$("builtin-module-settings").querySelectorAll(".module-setting-row")];
  const payload=rows.map(row=>{
   const key=row.dataset.moduleKey,module=moduleRegistry.find(item=>item.key===key),previous=row._moduleSettings||{};
   const enabled=row.querySelector('[data-enabled="1"]').checked;
   return {
-   organization_id:selectedOrg.id,module_key:key,enabled,
-   settings:{...previous,title:row.querySelector('[data-title="1"]').value.trim()||moduleInfo[key][1],description:row.querySelector('[data-description="1"]').value.trim()||moduleInfo[key][2],...(enabled?{installedVersion:module.version}:{})},
+   organization_id:org.id,module_key:key,enabled,
+   settings:{...previous,...(key==="members"?{moduleDisplayOrder:order}:{}),title:row.querySelector('[data-title="1"]').value.trim()||moduleInfo[key][1],description:row.querySelector('[data-description="1"]').value.trim()||moduleInfo[key][2],...(enabled?{installedVersion:module.version}:{})},
    updated_at:new Date().toISOString()
   };
  });
  const {error}=await supabase.from("organization_modules").upsert(payload,{onConflict:"organization_id,module_key"});
- if(error)throw error;await renderOrganizationModules(selectedOrg);message("module-settings-message","모듈 설치·사용 설정을 저장했습니다. 기존 모듈 자료는 삭제되지 않습니다.",true);
+ if(error)throw error;
+ if(selectedOrg?.id!==org.id)return;
+ await renderOrganizationModules(org);
+ message("module-settings-message","모듈 사용 설정과 표시 순서를 저장했습니다.",true);
 }
 
 

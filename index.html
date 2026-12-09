@@ -8,7 +8,7 @@
   <title>모모 | 모두의 모임</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./momo-icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./styles.css?v=20261209-nicknames">
+  <link rel="stylesheet" href="./styles.css?v=20261209-module-order">
 </head>
 <body>
   <div class="app-shell">
@@ -149,6 +149,11 @@
       <p id="module-market-count" class="module-market-count" aria-live="polite"></p><p class="fine-print">설치·중지는 이 모임에만 적용되며 기존 자료는 보관됩니다. 모듈 코드는 검토 후 모모 앱 배포로 업데이트됩니다.</p>
     </section>
     <section id="module-update-notice" class="module-update-notice" aria-live="polite" aria-label="모듈 업데이트 알림"></section>
+    <details id="module-order-panel" class="custom-record-card">
+      <summary>모듈 표시 순서</summary>
+      <ol id="module-order-list" class="module-order-list"></ol>
+      <p id="module-order-status" class="muted" role="status"></p>
+    </details>
     <div id="builtin-module-settings" class="builtin-module-settings"></div>
     <h3 class="setup-section-title">나만의 관리항목 추가</h3>
     <form id="custom-module-form" class="custom-module-form">
@@ -234,6 +239,6 @@
     </div>
   </section>
   <div id="toast" class="toast" role="status"></div>
-  <script type="module" src="./app.js?v=20261209-nicknames"></script>
+  <script type="module" src="./app.js?v=20261209-module-order"></script>
 </body>
 </html>

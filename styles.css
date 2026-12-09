@@ -1193,3 +1193,10 @@ input,select,textarea{font-size:16px}
 @media (max-width: 760px) {
   .top-actions .user-label { max-width: 130px; }
 }
+
+
+.module-order-list { padding-inline-start: 1.5rem; }
+.module-order-row { padding: 5px 0; }
+.module-order-row strong { overflow-wrap: anywhere; }
+.module-order-actions { display: inline-flex; flex-wrap: wrap; margin-inline-start: 6px; }
+.module-order-actions .button { min-height: 44px; padding: 6px 9px; }
