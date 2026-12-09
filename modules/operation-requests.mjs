@@ -24,10 +24,10 @@ export async function openOperationRequests(context,filter="all",editing=""){
  const syncPeriod=()=>{
   const closing=value(kind)==="closing";
   for(const field of [start,end]){
-   field.hidden=!closing;
+   field.classList.toggle("hidden",!closing);
    field.querySelector("input").disabled=!closing;
   }
-  amount.hidden=closing;
+  amount.classList.toggle("hidden",closing);
   amountInput.disabled=closing;
  };
  syncPeriod();
