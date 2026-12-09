@@ -2,7 +2,7 @@ const kinds={purchase:"물품 구매",event:"행사비 지출",settlement:"행�
 const states={pending:"검토 대기",approved:"승인",rejected:"반려",completed:"처리 완료",withdrawn:"철회"};
 
 export async function openOperationRequests(context,filter="all",editing=""){
- const {org,userId,root,admin,current,table,read,save,editor,el,act,makeSelect,makeField,makeTextArea,money,accountNickname,moduleMsg,callMemberManager}=context;
+ const {org,userId,root,admin,current,table,read,save,editor,el,act,makeSelect,makeField,makeTextArea,money,accountNickname,moduleMsg,callMemberManager,supabase}=context;
  const name="organization_operation_requests";
  const reload=(status=filter,id="")=>openOperationRequests(context,status,id);
  const open=(status,id)=>reload(status,id).catch(error=>{if(current())moduleMsg(error.message);});
@@ -21,18 +21,29 @@ export async function openOperationRequests(context,filter="all",editing=""){
  const amountInput=amount.querySelector("input");amountInput.min="1";amountInput.max="2147483647";amountInput.step="1";
  const start=makeField("결산 시작일","operation-period-start","date","","");
  const end=makeField("결산 종료일","operation-period-end","date","","");
+ const preview=el("div");
+ const clearPreview=()=>preview.replaceChildren();
+ for(const field of [start,end])field.addEventListener("input",clearPreview);
+ const previewButton=act("기간 결산서 조회","button-ghost",()=>{
+  const from=value(start),to=value(end);
+  if(!from||!to||from>to){moduleMsg("결산 시작일과 종료일을 날짜 순서대로 입력해 주세요.");return;}
+  const panel=el("div");preview.replaceChildren(panel);
+  loadPreview(panel,()=>loadLiveReport(from,to),"현재 재정 내역 · 요청 제출 시 결산서를 저장합니다.");
+ });
  const syncPeriod=()=>{
   const closing=value(kind)==="closing";
   for(const field of [start,end]){
    field.classList.toggle("hidden",!closing);
    field.querySelector("input").disabled=!closing;
   }
+  previewButton.classList.toggle("hidden",!closing);
+  if(!closing)clearPreview();
   amount.classList.toggle("hidden",closing);
   amountInput.disabled=closing;
  };
  syncPeriod();
  kind.addEventListener("change",syncPeriod);
- editor("새 운영 요청","요청 제출",[kind,title,start,end,details,amount],button=>{
+ editor("새 운영 요청","요청 제출",[kind,title,start,end,previewButton,preview,details,amount],button=>{
   const data={organization_id:org.id,requester_id:userId,kind:value(kind),title:value(title),details:value(details),
    requested_amount:value(amount)?Number(value(amount)):null};
   if(data.kind==="closing"){
@@ -73,6 +84,15 @@ export async function openOperationRequests(context,filter="all",editing=""){
    :"결재자 지정 대기"));
   if(row.status==="pending"&&canReview)actions.append(act(closing?"결재하기":"검토하기","button-ghost",()=>open(filter,row.id)));
   if(closing&&admin&&row.status==="pending")actions.append(act("결재자 지정","button-ghost",()=>open(filter,"assign:"+row.id)));
+  if(closing){
+   const reportPanel=el("details",null,"custom-record-card");
+   const reportBody=el("div");
+   reportPanel.append(el("summary","기간 결산서 보기"),reportBody);
+   reportPanel.addEventListener("toggle",()=>{
+    if(reportPanel.open&&!reportBody.childElementCount)loadPreview(reportBody,()=>loadRequestReport(row));
+   });
+   card.append(reportPanel);
+  }
   if(closing&&["approved","completed"].includes(row.status))
    actions.append(act("결재문서 보기","button-ghost",()=>showDocument(row)));
   if(admin&&row.status==="approved")actions.append(act("완료 처리","button-ghost",()=>open(filter,row.id)));
@@ -124,7 +144,54 @@ export async function openOperationRequests(context,filter="all",editing=""){
   form.append(act("닫기","button-ghost",()=>open(filter)));
  }
 
- function showDocument(row){
+ async function loadLiveReport(from,to){
+  const {data,error}=await supabase.rpc("operation_finance_report",{p_org:org.id,p_start:from,p_end:to});
+  if(error)throw error;
+  return data;
+ }
+ async function loadRequestReport(row){
+  const {data,error}=await table(name).select("closing_report").eq("organization_id",org.id).eq("id",row.id).single();
+  if(error)throw error;
+  return data.closing_report?{report:data.closing_report,caption:"결재에 저장된 결산서"}:
+   {report:await loadLiveReport(row.period_start,row.period_end),caption:"현재 재정 내역 · 과거 결재 당시의 결산서는 저장되어 있지 않습니다."};
+ }
+ async function loadPreview(host,loader,caption){
+  host.replaceChildren(el("p","결산서를 불러오는 중…","muted"));
+  try{
+   const data=await loader();
+   if(current()&&host.isConnected){
+    host.replaceChildren();
+    renderFinanceReport(host,data.report||data,data.caption||caption);
+   }
+  }catch(error){
+   if(current()&&host.isConnected)host.replaceChildren(el("p","결산서 조회 실패 · "+error.message,"message"),
+    act("다시 조회","button-ghost",()=>loadPreview(host,loader,caption)));
+  }
+ }
+ function renderFinanceReport(host,report,caption){
+  const doc=host.ownerDocument;
+  function add(parent,tag,value){
+   const node=doc.createElement(tag);node.textContent=value??"";parent.append(node);return node;
+  }
+  add(host,"h2","기간별 모임 재정 결산서");
+  add(host,"p",caption);
+  const summary=add(host,"ul","");
+  for(const [key,label] of [["opening","기초 잔액"],["income","총수입"],["expense","총지출"],["net","수입−지출"],["ending","기말 잔액"]])
+   add(summary,"li",label+" · "+money(report[key]));
+  if(report.ending_baseline_date)add(host,"p","기말 잔액의 기준 잔액일 · "+report.ending_baseline_date);
+  if(!report.transactions.length){add(host,"p","선택 기간에 등록된 거래가 없습니다.");return;}
+  const wrap=add(host,"div","");wrap.className="module-table-wrap";
+  const table=add(wrap,"table","");table.className="module-table";
+  const heading=add(add(table,"thead",""),"tr","");
+  for(const label of ["날짜","구분","항목","금액","내용"])add(heading,"th",label);
+  const body=add(table,"tbody","");
+  for(const item of report.transactions){
+   const tr=add(body,"tr","");
+   for(const value of [item.transaction_date,item.transaction_type==="income"?"수입":"지출",item.category,money(item.amount),item.description])
+    add(tr,"td",value);
+  }
+ }
+ async function showDocument(row){
   const popup=window.open("","_blank");
   if(!popup){moduleMsg("결재문서를 열 수 있도록 이 사이트의 팝업을 허용해 주세요.");return;}
   popup.opener=null;
@@ -161,6 +228,20 @@ export async function openOperationRequests(context,filter="all",editing=""){
     append(tr,"td",value);
   }
   if(row.completion_note){append(doc.body,"h2","처리 기록");append(doc.body,"p",row.completion_note);}
+  const finance=append(doc.body,"section","");
+  const status=append(finance,"p","기간 결산서를 불러오는 중…");
+  print.disabled=true;
+  try{
+   const {report,caption}=await loadRequestReport(row);
+   if(popup.closed)return;
+   // The approval window may remain open after leaving the module.
+   if(!current()){status.textContent="모임 화면에서 결재문서를 다시 열어 주세요.";return;}
+   status.remove();
+   renderFinanceReport(finance,report,caption);
+   print.disabled=false;
+  }catch(error){
+   if(!popup.closed)status.textContent="결산서 조회 실패 · "+error.message;
+  }
  }
  function review(row){
   const decision=makeSelect("검토 결과","operation-decision",[["approved","승인"],["rejected","반려"]],"approved");

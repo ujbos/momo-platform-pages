@@ -828,9 +828,9 @@ export function createCommunityModules({ $, el, act, makeForm, makeField, makeTe
  async function renderOperationRequests(){
   const moduleContext=context("operation_requests");
   loading(moduleContext.root,"운영 요청을");
-  const {openOperationRequests}=await import("./operation-requests.mjs?v=20261209-closing-document");
+  const {openOperationRequests}=await import("./operation-requests.mjs?v=20261209-closing-finance");
   if(!moduleContext.current())return;
-  await openOperationRequests({...moduleContext,el,act,makeSelect,makeField,makeTextArea,money,accountNickname,moduleMsg,callMemberManager});
+  await openOperationRequests({...moduleContext,el,act,makeSelect,makeField,makeTextArea,money,accountNickname,moduleMsg,callMemberManager,supabase});
  }
 
  return {operation_requests:renderOperationRequests,class_passes:renderClassPasses,scripture:renderScripture,subgroups:renderSubgroups,activity_handover:renderActivityHandover,duty_roster:renderDutyRoster,volunteer_hours:renderVolunteerHours,study:renderStudy,welcome_guide:renderWelcomeGuide,member_care:renderMemberCare,resource_booking:renderResourceBooking};
