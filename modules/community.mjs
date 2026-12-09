@@ -825,5 +825,13 @@ export function createCommunityModules({ $, el, act, makeForm, makeField, makeTe
   await openClassPasses({...moduleContext,el,act,makeSelect,makeField,loadPagedRows,localToday,rosterName,moduleMsg});
  }
 
- return {class_passes:renderClassPasses,scripture:renderScripture,subgroups:renderSubgroups,activity_handover:renderActivityHandover,duty_roster:renderDutyRoster,volunteer_hours:renderVolunteerHours,study:renderStudy,welcome_guide:renderWelcomeGuide,member_care:renderMemberCare,resource_booking:renderResourceBooking};
+ async function renderOperationRequests(){
+  const moduleContext=context("operation_requests");
+  loading(moduleContext.root,"운영 요청을");
+  const {openOperationRequests}=await import("./operation-requests.mjs?v=20261209-operation-requests");
+  if(!moduleContext.current())return;
+  await openOperationRequests({...moduleContext,el,act,makeSelect,makeField,makeTextArea,money,accountNickname,moduleMsg});
+ }
+
+ return {operation_requests:renderOperationRequests,class_passes:renderClassPasses,scripture:renderScripture,subgroups:renderSubgroups,activity_handover:renderActivityHandover,duty_roster:renderDutyRoster,volunteer_hours:renderVolunteerHours,study:renderStudy,welcome_guide:renderWelcomeGuide,member_care:renderMemberCare,resource_booking:renderResourceBooking};
 }
