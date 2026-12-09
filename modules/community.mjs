@@ -17,7 +17,7 @@ export function createCommunityModules({ $, el, act, makeForm, makeField, makeTe
    try{
     const result=await run();
     if(result.error)throw result.error;
-    if(current())await reload();
+    if(current())await reload(result.data);
    }catch(error){if(current())moduleMsg(error.message);}
    finally{setBusy(button,false);}
   }
@@ -590,5 +590,223 @@ export function createCommunityModules({ $, el, act, makeForm, makeField, makeTe
   }
  }
 
- return {duty_roster:renderDutyRoster,volunteer_hours:renderVolunteerHours,study:renderStudy,welcome_guide:renderWelcomeGuide,member_care:renderMemberCare,resource_booking:renderResourceBooking};
+ function saveRecord(moduleContext,button,name,edit,data,refresh){
+  const {org,table,save}=moduleContext;
+  return save(button,()=>edit
+   ? table(name).update(data).eq("organization_id",org.id).eq("id",edit.id).select("id").single()
+   : table(name).insert({...data,organization_id:org.id}),refresh);
+ }
+
+ function subgroupLabel(group){
+  return group.title+(group.archived?" (보관)":"");
+ }
+
+ async function renderSubgroups(groupId="",editorMode="",postId=""){
+  const moduleContext=context("subgroups");
+  const {org,root,admin,current,table,read,save,editor}=moduleContext;
+  root.replaceChildren(el("p","소그룹을 불러오는 중…","muted"));
+  const groups=await read("organization_subgroups","id,title,description,leader_user_id,archived","title");
+  if(!current())return;
+  const group=groups.find(item=>item.id===groupId)||groups.find(item=>!item.archived)||groups[0];
+  const [members,posts,directory]=await Promise.all([
+   group?loadPagedRows(()=>table("organization_subgroup_members").select("user_id")
+    .eq("organization_id",org.id).eq("subgroup_id",group.id).order("user_id")):[],
+   group?loadPagedRows(()=>table("organization_activity_entries").select("id,entry_date,kind,title,details")
+    .eq("organization_id",org.id).eq("subgroup_id",group.id).in("kind",["notice","schedule"])
+    .order("entry_date",{ascending:false}).order("id")):[],
+   admin?callMemberManager("list").catch(()=>null):null
+  ]);
+  if(!current())return;
+  root.replaceChildren();
+  const memberOptions=(directory?.members||[]).filter(member=>member.status==="active")
+   .map(member=>[member.user_id,accountNickname(member.user_id)])
+   .sort((a,b)=>a[1].localeCompare(b[1],"ko"));
+  const show=(id=group?.id||"",mode="",post="")=>handle(renderSubgroups(id,mode,post));
+  const toolbar=el("div",null,"module-tools");
+  if(group){
+   const picker=makeSelect("소그룹 선택","subgroup-picker",groups.map(item=>[item.id,subgroupLabel(item)]),group.id);
+   picker.addEventListener("change",()=>show(fieldValue(picker)));
+   toolbar.append(picker);
+  }
+  if(admin)toolbar.append(act("소그룹 만들기","button-primary",()=>show(group?.id,"create")));
+  root.append(toolbar);
+  if(admin&&(editorMode==="create"||editorMode==="edit")){
+   const edit=editorMode==="edit"?group:null;
+   const title=makeField("소그룹 이름","subgroup-name","text",edit?.title||"","예: 1구역, 러닝 초급반");
+   const description=makeTextArea("소개","subgroup-description",edit?.description||"","");
+   title.querySelector("input").maxLength=100;
+   description.querySelector("textarea").maxLength=500;
+   const leaderOptions=[["","미지정"],...memberOptions];
+   if(edit?.leader_user_id&&!leaderOptions.some(([id])=>id===edit.leader_user_id))
+    leaderOptions.push([edit.leader_user_id,accountNickname(edit.leader_user_id,"기존 담당자")]);
+   const leader=makeSelect("담당자","subgroup-leader",leaderOptions,edit?.leader_user_id||"");
+   const formFields=[title,leader,description];
+   if(!directory)formFields.push(el("p","담당자 선택 목록을 불러오지 못했습니다.","muted"));
+   const fieldsForm=editor(edit?"소그룹 수정":"새 소그룹","저장",formFields,button=>{
+    const data={title:fieldValue(title),description:fieldValue(description),
+     leader_user_id:fieldValue(leader)||null};
+    if(!data.title){moduleMsg("소그룹 이름을 입력해 주세요.");return;}
+    save(button,()=>edit
+     ? table("organization_subgroups").update(data).eq("organization_id",org.id).eq("id",edit.id).select("id").single()
+     : table("organization_subgroups").insert({...data,organization_id:org.id}).select("id").single(),
+     saved=>renderSubgroups(saved.id));
+   },true);
+   fieldsForm.append(act("취소","button-ghost",()=>show()));
+  }
+  if(!group){
+   root.append(el("p","등록된 소그룹이 없습니다.","muted"));
+   return;
+  }
+  const overview=el("article",null,"notice-card");
+  overview.append(el("h3",subgroupLabel(group)),el("p","담당 · "+accountNickname(group.leader_user_id,group.leader_user_id?"별명 미등록":"미지정")));
+  if(group.description)overview.append(el("p",group.description));
+  if(admin){
+   const actions=el("div",null,"module-tools");
+   const archive=act(group.archived?"보관 해제":"보관하기","button-ghost",()=>{
+    saveRecord(moduleContext,archive,"organization_subgroups",group,{archived:!group.archived},()=>renderSubgroups(group.id));
+   });
+   actions.append(act("소그룹 수정","button-ghost",()=>show(group.id,"edit")),archive);
+   overview.append(actions);
+  }
+  root.append(overview);
+  const roster=el("article",null,"notice-card");
+  roster.append(el("h3",memberTerms("구성원")+" "+members.length+"명"));
+  for(const member of members){
+   const row=el("div",null,"module-tools");
+   row.append(el("span",accountNickname(member.user_id)));
+   if(admin&&!group.archived){
+    const remove=act("배정 해제","button-ghost",()=>save(remove,()=>table("organization_subgroup_members")
+     .delete().eq("organization_id",org.id).eq("subgroup_id",group.id).eq("user_id",member.user_id),
+     ()=>renderSubgroups(group.id)));
+    remove.setAttribute("aria-label",accountNickname(member.user_id)+" 배정 해제");
+    row.append(remove);
+   }
+   roster.append(row);
+  }
+  if(admin&&!group.archived){
+   const assigned=new Set(members.map(member=>member.user_id));
+   const available=memberOptions.filter(([id])=>!assigned.has(id));
+   if(available.length){
+    const picker=makeSelect("배정할 구성원","subgroup-member",[["","선택"],...available],"");
+    const add=act("배정","button-ghost",()=>{
+     const userId=fieldValue(picker);
+     if(!userId){moduleMsg("배정할 구성원을 선택해 주세요.");return;}
+     save(add,()=>table("organization_subgroup_members").insert({organization_id:org.id,subgroup_id:group.id,user_id:userId}),
+      ()=>renderSubgroups(group.id));
+    });
+    roster.append(picker,add);
+   }else if(!directory)roster.append(el("p","배정할 구성원 목록을 불러오지 못했습니다.","muted"));
+  }
+  root.append(roster);
+  if(admin&&!group.archived){
+   const edit=posts.find(item=>item.id===postId);
+   const kind=makeSelect("구분","subgroup-post-kind",[["notice","공지"],["schedule","일정"]],"notice");
+   const date=makeField("날짜","subgroup-post-date","date",edit?.entry_date||localToday(),"");
+   const title=makeField("제목","subgroup-post-title","text",edit?.title||"","");
+   const details=makeTextArea("내용","subgroup-post-details",edit?.details||"","");
+   title.querySelector("input").maxLength=120;
+   details.querySelector("textarea").maxLength=4000;
+   const fieldsForm=editor(edit?"공지·일정 수정":"공지·일정 등록","저장",edit?[date,title,details]:[kind,date,title,details],button=>{
+    const data={entry_date:fieldValue(date),title:fieldValue(title),details:fieldValue(details)};
+    if(!data.entry_date||!data.title||!data.details){moduleMsg("날짜, 제목과 내용을 입력해 주세요.");return;}
+    if(!edit)Object.assign(data,{kind:fieldValue(kind),subgroup_id:group.id});
+    saveRecord(moduleContext,button,"organization_activity_entries",edit,data,()=>renderSubgroups(group.id));
+   },!!edit);
+   if(edit)fieldsForm.append(act("취소","button-ghost",()=>show()));
+  }
+  root.append(el("h3","소그룹 공지·일정"));
+  if(!posts.length)root.append(el("p","등록된 공지나 일정이 없습니다.","muted"));
+  for(const post of posts){
+   const card=el("article",null,"notice-card");
+   card.append(el("h3",post.title),el("p",post.entry_date+" · "+(post.kind==="notice"?"공지":"일정")),
+    el("p",post.details,"notice-content"));
+   if(admin&&!group.archived)card.append(act("수정","button-ghost",()=>show(group.id,"",post.id)));
+   root.append(card);
+  }
+ }
+
+ async function renderActivityHandover(editId="",scope="*",pendingOnly=false){
+  const moduleContext=context("activity_handover");
+  const {org,root,admin,current,table,read,editor}=moduleContext;
+  root.replaceChildren(el("p","활동 일지를 불러오는 중…","muted"));
+  const [groups,items]=await Promise.all([
+   read("organization_subgroups","id,title,archived","title"),
+   loadPagedRows(()=>table("organization_activity_entries")
+    .select("id,entry_date,subgroup_id,title,details,next_steps,participant_count,completed")
+    .eq("organization_id",org.id).eq("kind","activity").order("entry_date",{ascending:false}).order("id"))
+  ]);
+  if(!current())return;
+  root.replaceChildren();
+  const show=(id="",selected=scope,pending=pendingOnly)=>handle(renderActivityHandover(id,selected,pending));
+  const groupNames=new Map(groups.map(group=>[group.id,subgroupLabel(group)]));
+  const edit=admin?items.find(item=>item.id===editId):null;
+  if(admin){
+   const choices=[["","모임 전체"],...groups.filter(group=>!group.archived||group.id===edit?.subgroup_id)
+    .map(group=>[group.id,subgroupLabel(group)])];
+   const group=makeSelect("기록 대상","activity-group",choices,edit?.subgroup_id||(scope==="*"?"":scope));
+   if(group.querySelector("select").selectedIndex<0)group.querySelector("select").value="";
+   const date=makeField("활동 날짜","activity-date","date",edit?.entry_date||localToday(),"");
+   const title=makeField("제목","activity-title","text",edit?.title||"","예: 송년회 운영 기록");
+   const count=makeField("참석 인원 (선택)","activity-count","number",edit?.participant_count??"","");
+   count.querySelector("input").max="100000";
+   const details=makeTextArea("진행 내용·개선점","activity-details",edit?.details||"","준비물, 진행 순서, 잘된 점 등을 기록하세요.");
+   const handover=makeTextArea("인수인계 사항 (선택)","activity-next",edit?.next_steps||"","다음 담당자가 확인하거나 처리할 일을 기록하세요.");
+   title.querySelector("input").maxLength=120;
+   details.querySelector("textarea").maxLength=4000;
+   handover.querySelector("textarea").maxLength=2000;
+   const fieldsForm=editor(edit?"활동 일지 수정":"활동 일지 등록","저장",[group,date,title,count,details,handover],button=>{
+    const countValue=fieldValue(count);
+    const data={subgroup_id:fieldValue(group)||null,entry_date:fieldValue(date),
+     title:fieldValue(title),details:fieldValue(details),next_steps:fieldValue(handover),
+     participant_count:countValue===""?null:Number(countValue)};
+    if(!data.entry_date||!data.title||!data.details){moduleMsg("날짜, 제목과 진행 내용을 입력해 주세요.");return;}
+    if(!edit)data.kind="activity";
+    if(edit&&data.next_steps!==edit.next_steps)data.completed=false;
+    saveRecord(moduleContext,button,"organization_activity_entries",edit,data,
+     ()=>renderActivityHandover("",data.subgroup_id||"",false));
+   },!!edit);
+   if(edit)fieldsForm.append(act("취소","button-ghost",()=>show()));
+  }
+  const toolbar=el("div",null,"module-tools");
+  const filter=makeSelect("기록 대상 보기","activity-scope",[["*","전체 기록"],["","모임 전체"],
+   ...groups.map(group=>[group.id,subgroupLabel(group)])],scope);
+  filter.querySelector("select").value=scope;
+  filter.addEventListener("change",()=>show("",fieldValue(filter)));
+  const pendingLabel=el("label","미완료 인수인계만");
+  const pendingInput=el("input");
+  pendingInput.type="checkbox";
+  pendingInput.checked=pendingOnly;
+  pendingInput.addEventListener("change",()=>show("",scope,pendingInput.checked));
+  pendingLabel.prepend(pendingInput);
+  toolbar.append(filter,pendingLabel);
+  root.append(toolbar);
+  const visible=items.filter(item=>(scope==="*"||(item.subgroup_id||"")===scope)
+   &&(!pendingOnly||(item.next_steps&&!item.completed)));
+  if(!visible.length)root.append(el("p","표시할 활동 일지가 없습니다.","muted"));
+  for(const item of visible){
+   const card=el("article",null,"notice-card");
+   const count=item.participant_count===null?"":" · 참석 "+item.participant_count+"명";
+   card.append(el("h3",item.title),el("p",item.entry_date+" · "+(groupNames.get(item.subgroup_id)||"모임 전체")+count),
+    el("p",item.details,"notice-content"));
+   if(item.next_steps){
+    card.append(el("strong",item.completed?"인수인계 완료":"인수인계 대기"),el("p",item.next_steps,"notice-content"));
+   }
+   if(admin){
+    const actions=el("div",null,"module-tools");
+    actions.append(act("일지 수정","button-ghost",()=>show(item.id)));
+    if(item.next_steps){
+     const toggle=act(item.completed?"완료 해제":"인수인계 완료","button-ghost",()=>{
+      saveRecord(moduleContext,toggle,"organization_activity_entries",item,{completed:!item.completed},
+       ()=>renderActivityHandover("",scope,pendingOnly));
+     });
+     actions.append(toggle);
+    }
+    card.append(actions);
+   }
+   root.append(card);
+  }
+ }
+
+
+ return {subgroups:renderSubgroups,activity_handover:renderActivityHandover,duty_roster:renderDutyRoster,volunteer_hours:renderVolunteerHours,study:renderStudy,welcome_guide:renderWelcomeGuide,member_care:renderMemberCare,resource_booking:renderResourceBooking};
 }
