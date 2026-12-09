@@ -379,5 +379,158 @@ export function createCommunityModules({ $, el, act, makeForm, makeField, makeTe
   if(!events.length)root.append(el("p","등록된 경조사가 없습니다.","muted"));
  }
 
- return {duty_roster:renderDutyRoster,volunteer_hours:renderVolunteerHours,study:renderStudy,welcome_guide:renderWelcomeGuide,member_care:renderMemberCare};
+ function bookingTime(minutes){
+  return String(Math.floor(minutes/60)).padStart(2,"0")+":"+String(minutes%60).padStart(2,"0");
+ }
+ function bookingMinute(value){
+  if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(value))return NaN;
+  const [hours,minutes]=value.split(":").map(Number);
+  return hours*60+minutes;
+ }
+ function bookingNow(){
+  const now=new Date();
+  const date=new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Seoul",year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
+  const time=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Seoul",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(now);
+  return {date,minute:bookingMinute(time)};
+ }
+ function bookingGaps(start,end,bookings){
+  const result=[];
+  let cursor=start;
+  for(const row of [...bookings].sort((a,b)=>a.start_min-b.start_min)){
+   if(row.end_min<=cursor)continue;
+   if(row.start_min>=end)break;
+   if(cursor<row.start_min)result.push([cursor,row.start_min]);
+   cursor=Math.max(cursor,row.end_min);
+  }
+  if(cursor<end)result.push([cursor,end]);
+  return result;
+ }
+
+ async function renderResourceBooking(resourceId=null,date=bookingNow().date,editingId=null){
+  const {org,userId,root,admin,current,table,save,editor}=context("resource_booking");
+  loading(root,"예약 현황을");
+  const resources=await loadPagedRows(()=>table("organization_reservable_resources")
+   .select("id,name,kind,description,opens_min,closes_min,active").eq("organization_id",org.id).order("name").order("id"));
+  if(!current())return;
+  const visible=admin?resources:resources.filter(resource=>resource.active);
+  const selected=visible.find(resource=>resource.id===resourceId)||visible[0];
+  root.replaceChildren();
+  const edit=admin?resources.find(resource=>resource.id===editingId):null;
+  if(admin){
+   const name=makeField("대상 이름","booking-resource-name","text",edit?.name||"","예: 코트 1번");
+   const kind=makeSelect("구분","booking-resource-kind",[["place","장소"],["equipment","장비"]],edit?.kind||"place");
+   const opening=makeField("이용 시작 시각","booking-resource-open","time",bookingTime(edit?.opens_min??360));
+   const closing=makeField("이용 종료 시각","booking-resource-close","time",bookingTime(edit?.closes_min??1320));
+   const info=makeTextArea("이용 안내 (선택)","booking-resource-description",edit?.description||"","");
+   const active=makeSelect("예약 상태","booking-resource-active",[["yes","예약 받기"],["no","예약 중지"]],edit?.active===false?"no":"yes");
+   name.querySelector("input").maxLength=100;
+   info.querySelector("textarea").maxLength=500;
+   const form=editor(edit?"예약 대상 수정":"예약 대상 등록","대상 저장",[name,kind,opening,closing,info,active],button=>{
+    const opens=bookingMinute(fieldValue(opening));
+    const closes=bookingMinute(fieldValue(closing));
+    const label=fieldValue(name);
+    if(!label||!Number.isFinite(opens)||!Number.isFinite(closes)||opens>=closes){
+     moduleMsg("대상 이름을 입력하고 이용 종료 시각을 시작 시각보다 늦게 선택해 주세요.");return;
+    }
+    const values={name:label,kind:fieldValue(kind),description:fieldValue(info),opens_min:opens,closes_min:closes,active:fieldValue(active)==="yes"};
+    save(button,()=>edit?table("organization_reservable_resources").update(values).eq("organization_id",org.id).eq("id",edit.id).select("id").single():
+     table("organization_reservable_resources").insert({...values,organization_id:org.id}).select("id").single(),
+    data=>renderResourceBooking(data.id,date));
+   },!!edit);
+   if(edit)form.append(act("수정 취소","button-ghost",()=>handle(renderResourceBooking(selected?.id,date))));
+  }
+  if(!selected){root.append(el("p","예약할 수 있는 장소나 장비가 없습니다.","muted"));return;}
+  const filters=el("div",null,"module-tools");
+  const resource=makeSelect("장소·장비","booking-resource-picker",
+   visible.map(item=>[item.id,(item.kind==="place"?"장소 · ":"장비 · ")+item.name+(item.active?"":" (예약 중지)")]),selected.id);
+  const day=makeField("조회 날짜","booking-date-picker","date",date);
+  const change=()=>{
+   const value=fieldValue(day);
+   if(value)handle(renderResourceBooking(fieldValue(resource),value));
+  };
+  resource.querySelector("select").addEventListener("change",change);
+  day.querySelector("input").addEventListener("change",change);
+  filters.append(resource,day);
+  if(admin)filters.append(act("선택한 대상 수정","button-ghost",()=>handle(renderResourceBooking(selected.id,date,selected.id))));
+  root.append(filters);
+  const content=el("div");
+  const viewIsCurrent=()=>current()&&root.contains(content);
+  content.append(el("p","이용 시간 "+bookingTime(selected.opens_min)+"–"+bookingTime(selected.closes_min)+" · 한국 시간","attendance-summary"));
+  if(selected.description)content.append(el("p",selected.description,"muted"));
+  root.append(content);
+  const records=await loadPagedRows(()=>table("organization_resource_bookings")
+   .select("id,start_min,end_min,purpose,booked_by,blocked").eq("organization_id",org.id).eq("resource_id",selected.id)
+   .eq("booking_date",date).eq("cancelled",false).order("start_min").order("id"));
+  if(!viewIsCurrent())return;
+  const now=bookingNow();
+  const first=Math.max(selected.opens_min,date===now.date?now.minute:0);
+  const gaps=selected.active&&date>=now.date?bookingGaps(first,selected.closes_min,records):[];
+  content.append(el("h3","빈 시간"));
+  if(!gaps.length)content.append(el("p",date<now.date?"지난 날짜입니다.":selected.active?"예약 가능한 시간이 없습니다.":"예약이 중지된 대상입니다.","muted"));
+  const slotActions=el("div",null,"module-tools");
+  content.append(slotActions);
+  if(gaps.length){
+   const firstGap=gaps[0];
+   const from=makeField("시작 시간","booking-start","time",bookingTime(firstGap[0]));
+   const to=makeField("종료 시간","booking-end","time",bookingTime(Math.min(firstGap[0]+60,firstGap[1])));
+   const purpose=makeField("용도 (선택)","booking-purpose","text","","예: 정기 운동");
+   purpose.querySelector("input").maxLength=120;
+   const kind=admin?makeSelect("예약 방식","booking-kind",[["open","일반 예약"],["blocked","점검 등 사용 차단"]],"open"):null;
+   const form=makeForm("booking-form","예약하기");
+   form.prepend(from,to,purpose,...(kind?[kind]:[]));
+   for(const [start,end] of gaps){
+    slotActions.append(act(bookingTime(start)+"–"+bookingTime(end),"button-ghost",()=>{
+     from.querySelector("input").value=bookingTime(start);
+     to.querySelector("input").value=bookingTime(Math.min(start+60,end));
+     from.querySelector("input").focus();
+    }));
+   }
+   const requestId=crypto.randomUUID();
+   form.addEventListener("submit",event=>{
+    event.preventDefault();
+    if(!viewIsCurrent())return;
+    const start=bookingMinute(fieldValue(from));
+    const end=bookingMinute(fieldValue(to));
+    const blocked=!!kind&&fieldValue(kind)==="blocked";
+    const currentTime=bookingNow();
+    if(!gaps.some(([min,max])=>start>=min&&end<=max&&start<end)||date<currentTime.date||(date===currentTime.date&&start<currentTime.minute)){
+     moduleMsg("빈 시간 안에서 예약 시간을 선택해 주세요.");return;
+    }
+    if(blocked&&!confirm("이 시간대를 점검 등으로 막을까요?"))return;
+    const record={id:requestId,organization_id:org.id,resource_id:selected.id,booking_date:date,start_min:start,end_min:end,
+     purpose:fieldValue(purpose),booked_by:userId,blocked};
+    save(form.querySelector('[type="submit"]'),async()=>{
+     const result=await table("organization_resource_bookings").insert(record);
+     if(result.error?.code==="23P01"){
+      if(viewIsCurrent())await renderResourceBooking(selected.id,date);
+      return {error:new Error("다른 예약과 시간이 겹칩니다. 갱신된 빈 시간을 확인해 주세요.")};
+     }
+     if(result.error?.code==="23505"){
+      const existing=await table("organization_resource_bookings").select("id").match({...record,cancelled:false}).maybeSingle();
+      return existing.data?existing:{error:existing.error||new Error("이전에 저장한 예약을 확인해 주세요.")};
+     }
+     return result;
+    },()=>renderResourceBooking(selected.id,date));
+   });
+   content.append(form);
+  }
+  content.append(el("h3","예약된 시간"));
+  if(!records.length)content.append(el("p","등록된 예약이 없습니다.","muted"));
+  for(const row of records){
+   const title=bookingTime(row.start_min)+"–"+bookingTime(row.end_min);
+   const description=row.blocked?"사용 차단":row.booked_by===userId?"내 예약":"예약 · "+accountNickname(row.booked_by);
+   const card=article(title,description+(row.purpose?" · "+row.purpose:""));
+   if(admin||(!row.blocked&&row.booked_by===userId&&(date>now.date||(date===now.date&&row.start_min>now.minute)))){
+    const cancel=act(row.blocked?"차단 해제":"예약 취소","button-ghost",()=>{
+     if(!viewIsCurrent()||!confirm(row.blocked?"이 시간의 차단을 해제할까요?":"예약을 취소할까요?"))return;
+     save(cancel,()=>table("organization_resource_bookings").update({cancelled:true}).eq("organization_id",org.id)
+      .eq("id",row.id).eq("cancelled",false).select("id").single(),()=>renderResourceBooking(selected.id,date));
+    });
+    card.append(cancel);
+   }
+   content.append(card);
+  }
+ }
+
+ return {duty_roster:renderDutyRoster,volunteer_hours:renderVolunteerHours,study:renderStudy,welcome_guide:renderWelcomeGuide,member_care:renderMemberCare,resource_booking:renderResourceBooking};
 }

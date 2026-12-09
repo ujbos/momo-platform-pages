@@ -18,7 +18,7 @@ if (inviteQueryToken && /^[a-f0-9]{64}$/i.test(inviteQueryToken)) {
   history.replaceState({}, document.title, location.pathname + location.hash);
 }
 
-const { moduleRegistry, moduleInfo, moduleCategories } = await import("./modules/registry.mjs?v=20261209-welcome-care");
+const { moduleRegistry, moduleInfo, moduleCategories } = await import("./modules/registry.mjs?v=20261209-resource-booking");
 const { modulePermissionCatalog, modulePermissionActions } = await import("./modules/permissions.mjs");
 const organizationTemplates = {
  sports:{base:["members","schedule","attendance","notices"],extra:["dues","finance","photos","resources","meals","tournament"]},
@@ -1900,8 +1900,8 @@ async function openModule(key){
   else if(key==="polls")await renderPolls();
   else if(key==="meetings")await renderMeetings();
   else if(key==="group_orders")await renderGroupOrders();
-  else if(["duty_roster","volunteer_hours","study","welcome_guide","member_care"].includes(key)){
-   const {createCommunityModules}=await import("./modules/community.mjs?v=20261209-welcome-care");
+  else if(["duty_roster","volunteer_hours","study","welcome_guide","member_care","resource_booking"].includes(key)){
+   const {createCommunityModules}=await import("./modules/community.mjs?v=20261209-resource-booking");
    const modules=createCommunityModules({
     $,el,act,makeForm,makeField,makeTextArea,makeSelect,loadPagedRows,canManageOrg,
     getContext:()=>({org:selectedOrg,userId:currentUserId,activeModule}),
