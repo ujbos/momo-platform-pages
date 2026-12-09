@@ -229,12 +229,13 @@ export function createCommunityModules({ $, el, act, makeForm, makeField, makeTe
  async function renderWelcomeGuide(){
   const {org,userId,root,admin,current,table,save,editor}=context("welcome_guide");
   loading(root,"신규회원 안내를");
-  const result=await table("organization_welcome_guides").select("rules,dues,schedule,revision").eq("organization_id",org.id).maybeSingle();
+  const result=await table("organization_welcome_guides").select("rules,dues,schedule,revision,rules_file_path,rules_file_name").eq("organization_id",org.id).maybeSingle();
   if(result.error)throw result.error;
   if(!current())return;
   const guide=result.data;
   const sections=[["rules","회칙과 이용 방법"],["dues","회비 안내"],["schedule","정기 일정"]];
-  const visible=sections.filter(([key])=>guide?.[key]?.trim());
+  const visible=sections.filter(([key])=>guide?.[key]?.trim()||(key==="rules"&&guide?.rules_file_path));
+  const bucket=supabase.storage.from("momo-welcome-rules");
   const [checks,membership]=guide?await Promise.all([
    loadPagedRows(()=>{
     const query=table("organization_welcome_checks").select("user_id,section").eq("organization_id",org.id).eq("revision",guide.revision);
@@ -250,16 +251,57 @@ export function createCommunityModules({ $, el, act, makeForm, makeField, makeTe
     field.querySelector("textarea").maxLength=2500;
     return field;
    });
+   const fileField=makeField("회칙 파일 (선택)","welcome-rules-file","file","","");
+   const fileInput=fileField.querySelector("input");
+   fileInput.accept=".pdf,.hwp,.hwpx";
+   fileField.append(el("small","PDF·HWP·HWPX, 최대 10MB","muted"));
+   const remove=el("input");
+   remove.type="checkbox";
+   if(guide?.rules_file_path){
+    const removal=el("label","첨부 해제 ("+guide.rules_file_name+")","schedule-survey-toggle");
+    removal.prepend(remove);
+    fileInput.addEventListener("change",()=>{if(fileInput.files.length)remove.checked=false;});
+    remove.addEventListener("change",()=>{if(remove.checked)fileInput.value="";});
+    fields.splice(1,0,fileField,removal);
+   }else fields.splice(1,0,fileField);
    editor(guide?"안내 수정":"신규회원 안내 작성","안내 저장",fields,button=>{
-    const values=Object.fromEntries(sections.map(([key],index)=>[key,fieldValue(fields[index])]));
-    if(!Object.values(values).some(Boolean)){moduleMsg("안내를 한 항목 이상 입력해 주세요.");return;}
+    const textFields=fields.filter(field=>field.querySelector("textarea"));
+    const values=Object.fromEntries(sections.map(([key],index)=>[key,fieldValue(textFields[index])]));
+    const file=fileInput.files?.[0];
+    const extension=file?.name.toLowerCase().match(/\.(pdf|hwp|hwpx)$/)?.[1];
+    if(file&&(!extension||!file.size||file.size>10*1024*1024||file.name.length>180)){
+     moduleMsg("파일 이름 180자 이내, 10MB 이하의 PDF·HWP·HWPX 파일을 선택해 주세요.");return;
+    }
+    const previous=guide?.rules_file_path||null;
+    if(!Object.values(values).some(Boolean)&&!file&&(!previous||remove.checked)){
+     moduleMsg("안내를 한 항목 이상 입력하거나 회칙 파일을 첨부해 주세요.");return;
+    }
     if(guide){
-     if(sections.every(([key])=>guide[key]===values[key])){moduleMsg("변경된 내용이 없습니다.");return;}
+     if(!file&&!remove.checked&&sections.every(([key])=>guide[key]===values[key])){
+      moduleMsg("변경된 내용이 없습니다.");return;
+     }
      if(!confirm("안내를 변경하면 모든 항목의 확인을 다시 받습니다. 저장할까요?"))return;
     }
-    save(button,()=>guide?table("organization_welcome_guides").update({...values,revision:guide.revision+1})
-     .eq("organization_id",org.id).eq("revision",guide.revision).select("organization_id").single():
-     table("organization_welcome_guides").insert({...values,organization_id:org.id}),renderWelcomeGuide);
+    save(button,async()=>{
+     let path=remove.checked?null:previous;
+     let name=path?guide.rules_file_name:null;
+     let uploaded=null;
+     if(file){
+      path=org.id+"/"+crypto.randomUUID()+"."+extension;
+      const result=await bucket.upload(path,file,{contentType:extension==="pdf"?"application/pdf":"application/octet-stream"});
+      if(result.error)return result;
+      uploaded=path;
+      name=file.name;
+     }
+     const attachment={rules_file_path:path,rules_file_name:name};
+     const query=guide?table("organization_welcome_guides").update({...values,...attachment,revision:guide.revision+1})
+      .eq("organization_id",org.id).eq("revision",guide.revision):table("organization_welcome_guides")
+      .insert({...values,...attachment,organization_id:org.id});
+     const result=await query.select("organization_id").single();
+     const unused=result.error?uploaded:previous!==path?previous:null;
+     if(unused)Promise.resolve(bucket.remove([unused])).catch(()=>{});
+     return result;
+    },renderWelcomeGuide);
    });
   }
   if(!guide){root.append(el("p","등록된 신규회원 안내가 없습니다.","muted"));return;}
@@ -272,6 +314,22 @@ export function createCommunityModules({ $, el, act, makeForm, makeField, makeTe
   root.append(el("p","내 확인 · "+visible.filter(([key])=>mine.has(key)).length+" / "+visible.length+"개","attendance-summary"));
   for(const [key,label] of visible){
    const card=article(label,guide[key]);
+   if(key==="rules"&&guide.rules_file_path){
+    const isPdf=guide.rules_file_path.endsWith(".pdf");
+    const fileLink=el("a",(isPdf?"회칙 열기 · ":"회칙 다운로드 · ")+guide.rules_file_name,"button button-ghost");
+    fileLink.target="_blank";
+    fileLink.rel="noopener noreferrer";
+    const fileStatus=el("p","회칙 파일을 불러오는 중…","muted");
+    card.append(fileStatus);
+    bucket.createSignedUrl(guide.rules_file_path,1800,isPdf?{}:{download:guide.rules_file_name}).then(result=>{
+     if(result.error||!result.data?.signedUrl)throw result.error||new Error("파일 주소 없음");
+     if(!current()||!root.contains(card))return;
+     fileLink.href=result.data.signedUrl;
+     fileStatus.replaceWith(fileLink);
+    }).catch(()=>{
+     if(current()&&root.contains(card))fileStatus.textContent="회칙 파일을 열 수 없습니다. 안내를 다시 열어 주세요.";
+    });
+   }
    if(mine.has(key))card.append(el("p","확인 완료","muted"));
    else{
     const button=act("확인했어요","button-primary",()=>save(button,async()=>{
