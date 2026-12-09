@@ -1,4 +1,4 @@
-export function createCommunityModules({ $, el, act, makeForm, makeField, makeTextArea, makeSelect, loadPagedRows, canManageOrg, getContext, supabase, moduleMsg, localToday, safeExternalUrl, accountNickname, callMemberManager, setBusy, money }) {
+export function createCommunityModules({ $, el, act, makeForm, makeField, makeTextArea, makeSelect, loadPagedRows, canManageOrg, getContext, supabase, moduleMsg, localToday, safeExternalUrl, accountNickname, callMemberManager, setBusy, money, memberTerms }) {
  function context(key) {
   const {org,userId}=getContext();
   const root=$("module-content");
@@ -228,7 +228,7 @@ export function createCommunityModules({ $, el, act, makeForm, makeField, makeTe
  }
  async function renderWelcomeGuide(){
   const {org,userId,root,admin,current,table,save,editor}=context("welcome_guide");
-  loading(root,"신규회원 안내를");
+  loading(root,memberTerms("신규회원 안내를"));
   const result=await table("organization_welcome_guides").select("rules,dues,schedule,revision,rules_file_path,rules_file_name").eq("organization_id",org.id).maybeSingle();
   if(result.error)throw result.error;
   if(!current())return;
@@ -264,7 +264,7 @@ export function createCommunityModules({ $, el, act, makeForm, makeField, makeTe
     remove.addEventListener("change",()=>{if(remove.checked)fileInput.value="";});
     fields.splice(1,0,fileField,removal);
    }else fields.splice(1,0,fileField);
-   editor(guide?"안내 수정":"신규회원 안내 작성","안내 저장",fields,button=>{
+   editor(guide?"안내 수정":memberTerms("신규회원 안내 작성"),"안내 저장",fields,button=>{
     const textFields=fields.filter(field=>field.querySelector("textarea"));
     const values=Object.fromEntries(sections.map(([key],index)=>[key,fieldValue(textFields[index])]));
     const file=fileInput.files?.[0];
@@ -304,7 +304,7 @@ export function createCommunityModules({ $, el, act, makeForm, makeField, makeTe
     },renderWelcomeGuide);
    });
   }
-  if(!guide){root.append(el("p","등록된 신규회원 안내가 없습니다.","muted"));return;}
+  if(!guide){root.append(el("p",memberTerms("등록된 신규회원 안내가 없습니다."),"muted"));return;}
   const checkSets=new Map();
   for(const check of checks){
    if(!checkSets.has(check.user_id))checkSets.set(check.user_id,new Set());
@@ -344,7 +344,7 @@ export function createCommunityModules({ $, el, act, makeForm, makeField, makeTe
    const members=(membership.members||[]).filter(member=>member.status==="active");
    const complete=members.filter(member=>visible.every(([key])=>checkSets.get(member.user_id)?.has(key)));
    const detail=el("details",null,"custom-record-card");
-   detail.append(el("summary","회원 확인 현황 · 완료 "+complete.length+" / "+members.length+"명"));
+   detail.append(el("summary",memberTerms("회원 확인 현황 · 완료 ")+complete.length+" / "+members.length+"명"));
    const list=el("ul");
    for(const member of members){
     const count=visible.filter(([key])=>checkSets.get(member.user_id)?.has(key)).length;
@@ -375,14 +375,14 @@ export function createCommunityModules({ $, el, act, makeForm, makeField, makeTe
    const date=makeField("날짜","care-date","date",edit?.event_date||localToday());
    const title=makeField("제목","care-title","text",edit?.title||"","");
    const announcement=makeTextArea("안내 (선택)","care-announcement",edit?.announcement||"","");
-   const visibility=makeSelect("공개 범위","care-visibility",[["admin","관리자만"],["members","모임 회원"]],edit?.shared?"members":"admin");
+   const visibility=makeSelect("공개 범위","care-visibility",[["admin","관리자만"],["members",memberTerms("모임 회원")]],edit?.shared?"members":"admin");
    title.querySelector("input").maxLength=120;
    announcement.querySelector("textarea").maxLength=2000;
    const form=editor(edit?"경조사 수정":"새 경조사 등록","저장",[category,date,title,announcement,visibility],button=>{
     const values={category:fieldValue(category),event_date:fieldValue(date),title:fieldValue(title),
      announcement:fieldValue(announcement),shared:fieldValue(visibility)==="members"};
     if(!values.event_date||!values.title){moduleMsg("날짜와 제목을 입력해 주세요.");return;}
-    if(values.shared&&!edit?.shared&&!confirm("제목과 안내를 모임 회원에게 공개할까요?"))return;
+    if(values.shared&&!edit?.shared&&!confirm(memberTerms("제목과 안내를 모임 회원에게 공개할까요?")))return;
     save(button,()=>edit?table("organization_care_events").update(values).eq("organization_id",org.id).eq("id",edit.id).select("id").single():
      table("organization_care_events").insert({...values,organization_id:org.id}),renderMemberCare);
    },!!edit);
@@ -417,7 +417,7 @@ export function createCommunityModules({ $, el, act, makeForm, makeField, makeTe
   }
   for(const event of events){
    const card=article(event.title,event.event_date+" · "+categories.find(([key])=>key===event.category)?.[1]+
-    (admin?" · "+(event.shared?"회원 공개":"관리자만"):""));
+    (admin?" · "+(event.shared?memberTerms("회원 공개"):"관리자만"):""));
    if(event.announcement)card.append(el("p",event.announcement));
    if(admin){
     const data=records.get(event.id);

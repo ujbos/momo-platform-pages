@@ -10,6 +10,21 @@ let authMode = "login";
 let selectedOrg = null;
 let memberships = [];
 let pendingOrganizations = [];
+
+function memberTerms(text,org=selectedOrg){
+ if(org?.organization_type!=="religious"||typeof text!=="string")return text;
+ const forms={"신규회원":"신규 성도","일반회원":"일반 성도","정회원":"성도","명예회원":"명예 성도",
+  "회원들이":"성도들이","회원에게":"성도에게","회원으로":"성도로","회원이라":"성도라","회원이":"성도가",
+  "회원은":"성도는","회원을":"성도를","회원과":"성도와","회원":"성도"};
+ return text.replace(/신규회원|일반회원|정회원|명예회원|회원들이|회원에게|회원으로|회원이라|회원이|회원은|회원을|회원과|회원/g,term=>forms[term]);
+}
+function localizedModuleLabel(value,defaultValue,org=selectedOrg){
+ return !value||value===defaultValue?memberTerms(defaultValue,org):value;
+}
+function defaultModuleSetting(value,defaultValue,org=selectedOrg){
+ return !value||value===memberTerms(defaultValue,org)?defaultValue:value;
+}
+
 const pushQuery=new URLSearchParams(location.search),pushOrganizationId=pushQuery.get("org"),pushNotificationId=pushQuery.get("notification");
 if(pushOrganizationId){sessionStorage.setItem("momo-push-org",pushOrganizationId);if(pushNotificationId)sessionStorage.setItem("momo-push-notification",pushNotificationId);history.replaceState({},document.title,location.pathname+location.hash);}
 const inviteQueryToken = new URLSearchParams(location.search).get("invite");
@@ -54,16 +69,16 @@ function renderOrganizationModuleChoices(type){
    input.checked=base.has(key)||key==="members";input.disabled=key==="members";
    input.addEventListener("change",updateSummary);
    const copy=el("span",null,"org-module-choice-copy");
-   copy.append(el("strong",info[1]),el("small",info[2]));
+   copy.append(el("strong",memberTerms(info[1],{organization_type:type})),el("small",memberTerms(info[2],{organization_type:type})));
    label.append(input,el("span",info[0],"org-module-choice-icon"),copy,el("em",base.has(key)?"기본":"추가"));
-   label.dataset.search=(key+" "+info[1]+" "+info[2]).toLocaleLowerCase();
+   label.dataset.search=(key+" "+info[1]+" "+info[2]+" "+memberTerms(info[1]+" "+info[2],{organization_type:type})).toLocaleLowerCase();
    grid.append(label);
   });
   section.append(grid);groups.append(section);
  });
  function updateSummary(){
   const count=host.querySelectorAll('input[type="checkbox"]:checked').length;
-  summary.textContent="선택한 관리항목 "+count+"개 · 회원관리는 필수 항목입니다.";
+  summary.textContent=memberTerms("선택한 관리항목 "+count+"개 · 회원관리는 필수 항목입니다.",{organization_type:type});
  }
  search.addEventListener("input",()=>{
   const term=search.value.trim().toLocaleLowerCase();let visible=0;
@@ -413,7 +428,7 @@ async function loadMembershipManagement() {
       (isOwner ? ["owner"] : allowedRoles).forEach(role => {
         const option = document.createElement("option");
         option.value = role;
-        option.textContent = ({owner:"소유자",admin:"관리자",manager:"운영진",member:"일반회원"})[role];
+        option.textContent = memberTerms(({owner:"소유자",admin:"관리자",manager:"운영진",member:"일반회원"})[role]);
         roleSelect.append(option);
       });
       roleSelect.value = member.role;
@@ -428,7 +443,7 @@ async function loadMembershipManagement() {
         setBusy(save, true, "저장 중…");
         try {
           await callMemberManager("update_role", { user_id: member.user_id, role: roleSelect.value });
-          toast("회원 권한이 변경되었습니다.");
+          toast(memberTerms("회원 권한이 변경되었습니다."));
           await loadMembershipManagement();
         } catch (err) {
           message("membership-message", err.message);
@@ -604,8 +619,8 @@ $("members-permissions-btn").addEventListener("click", async () => {
   $("membership-invite-form").reset();
   $("membership-invite-role").replaceChildren();
   const roles = selectedOrg.role === "owner"
-    ? [["member","일반회원"],["manager","운영진"],["admin","관리자"]]
-    : [["member","일반회원"],["manager","운영진"]];
+    ? [["member",memberTerms("일반회원")],["manager","운영진"],["admin","관리자"]]
+    : [["member",memberTerms("일반회원")],["manager","운영진"]];
   roles.forEach(([value,label]) => {
     const option = document.createElement("option");
     option.value = value; option.textContent = label;
@@ -836,7 +851,7 @@ function renderOrganizations() {
     const top = document.createElement("div"); top.className = "org-card-top";
     const logo = document.createElement("span"); logo.className = "org-logo"; setOrgLogo(logo, org);
     const role = document.createElement("span"); role.className = "role-pill";
-    role.textContent = ({owner:"소유자",admin:"관리자",manager:"운영진",member:"회원"})[org.role] || "회원";
+    role.textContent = memberTerms(({owner:"소유자",admin:"관리자",manager:"운영진",member:"회원"})[org.role] || "회원",org);
     top.append(logo, role);
     const title = document.createElement("h3"); title.textContent = org.name;
     card.append(top,title); card.addEventListener("click", () => openOrganization(org)); grid.append(card);
@@ -864,7 +879,7 @@ async function renderOrganizationModules(org){
  Object.entries(moduleInfo).forEach(([key,info])=>{
   const row=map.get(key);if(!row?.enabled)return;const cfg=row.settings||{};
   const card=el("article",null,"module-card module-card-active");
-  card.append(el("div",cfg.icon||info[0],"module-icon"),el("h3",cfg.title||info[1]),el("p",cfg.description||info[2]));
+  card.append(el("div",cfg.icon||info[0],"module-icon"),el("h3",localizedModuleLabel(cfg.title,info[1],org)),el("p",localizedModuleLabel(cfg.description,info[2],org)));
   card.tabIndex=0;card.setAttribute("role","button");card.addEventListener("click",()=>openModule(key));
   card.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();openModule(key);}});cards.set(key,card);
  });
@@ -1135,7 +1150,11 @@ $("pending-join-alert").addEventListener("click", () => {
 async function openOrganization(org){
  $("notification-inbox-btn").classList.remove("hidden");
  selectedOrg=org;$("workspace-name").textContent=org.name;setOrgLogo($("workspace-logo"),org);setOrganizationPhoto(org);
- $("workspace-role").textContent=({owner:"소유자",admin:"관리자",manager:"운영진",member:"회원"})[org.role]||"회원";
+ $("workspace-role").textContent=memberTerms(({owner:"소유자",admin:"관리자",manager:"운영진",member:"회원"})[org.role]||"회원",org);
+ for(const node of document.querySelectorAll("[data-member-terms]")){
+  node.dataset.memberTerms ||= node.textContent;
+  node.textContent=memberTerms(node.dataset.memberTerms,org);
+ }
  $("workspace-logo").style.background=org.brand_primary_color||"#17243a";$("workspace-logo").style.color=org.brand_accent_color||"#e4bd63";
  $("org-settings-btn").classList.toggle("hidden",!canManageOrg(org));
  $("members-permissions-btn").classList.toggle("hidden",!canManageOrg(org));
@@ -1290,16 +1309,16 @@ async function loadModuleSettings(){
   const installedVersion=cfg.installedVersion||(row.enabled?version:"");
   const updateAvailable=!!installedVersion&&compareModuleVersions(version,installedVersion)>0;
   const line=el("article",null,"module-setting-row");line.dataset.moduleKey=key;line._moduleSettings=cfg;
-  line.dataset.search=(key+" "+info[1]+" "+info[2]+" "+category).toLocaleLowerCase();
+  line.dataset.search=(key+" "+info[1]+" "+info[2]+" "+memberTerms(info[1]+" "+info[2])+" "+category).toLocaleLowerCase();
   const head=el("div",null,"module-setting-head"),toggle=el("input");toggle.type="checkbox";toggle.checked=!!row.enabled;toggle.dataset.enabled="1";toggle.disabled=key==="members";
-  const titleText=el("strong",info[0]+" "+info[1]);
+  const titleText=el("strong",info[0]+" "+memberTerms(info[1]));
   const badge=el("span",category,"module-category-badge");
   const state=el("span",updateAvailable?"업데이트 가능":row.enabled?"사용 중":"보관함","module-state-badge");state.dataset.state="1";
   toggle.addEventListener("change",()=>{state.textContent=toggle.checked?(updateAvailable?"업데이트 가능":"적용 예정"):"보관함";});
   head.append(toggle,titleText,badge,state);
   const fields=el("div",null,"module-setting-fields"),title=el("input"),desc=el("input");
-  title.maxLength=80;title.value=cfg.title||info[1];title.dataset.title="1";title.setAttribute("aria-label",info[1]+" 이름");
-  desc.maxLength=300;desc.value=cfg.description||info[2];desc.dataset.description="1";desc.setAttribute("aria-label",info[1]+" 설명");
+  title.maxLength=80;title.value=localizedModuleLabel(cfg.title,info[1]);title.dataset.title="1";title.setAttribute("aria-label",info[1]+" 이름");
+  desc.maxLength=300;desc.value=localizedModuleLabel(cfg.description,info[2]);desc.dataset.description="1";desc.setAttribute("aria-label",info[1]+" 설명");
   fields.append(title,desc);
   const versionLine=el("div",null,"module-version-line");
   versionLine.append(el("span","최신 버전 v"+version+" · "+(installedVersion?"설치 버전 v"+installedVersion:"아직 설치 안 됨")));
@@ -1427,7 +1446,7 @@ async function saveBuiltInModuleSettings(){
   const enabled=row.querySelector('[data-enabled="1"]').checked;
   return {
    organization_id:org.id,module_key:key,enabled,
-   settings:{...previous,...(key==="members"?{moduleDisplayOrder:order}:{}),title:row.querySelector('[data-title="1"]').value.trim()||moduleInfo[key][1],description:row.querySelector('[data-description="1"]').value.trim()||moduleInfo[key][2],...(enabled?{installedVersion:module.version}:{})},
+   settings:{...previous,...(key==="members"?{moduleDisplayOrder:order}:{}),title:defaultModuleSetting(row.querySelector('[data-title="1"]').value.trim(),moduleInfo[key][1],org),description:defaultModuleSetting(row.querySelector('[data-description="1"]').value.trim(),moduleInfo[key][2],org),...(enabled?{installedVersion:module.version}:{})},
    updated_at:new Date().toISOString()
   };
  });
@@ -1844,7 +1863,7 @@ async function renderOfferings(){
     if(q.error)return moduleMsg(q.error.message);await renderOfferings();toast("헌금 담당 권한을 해제했습니다.");
    }));box.append(row);
   });
-  if(!people.data?.length)box.append(el("p","로그인 계정과 연결된 회원만 헌금 담당자로 지정할 수 있습니다.","muted"));
+  if(!people.data?.length)box.append(el("p",memberTerms("로그인 계정과 연결된 회원만 헌금 담당자로 지정할 수 있습니다."),"muted"));
   root.append(box);
  }
  if(canEdit){
@@ -1852,7 +1871,7 @@ async function renderOfferings(){
   const form=makeForm("offering-create-form","헌금 납입 등록");
   const person=el("select");person.id="o-person";person.required=true;person.append(new Option("회원 선택",""));
   people.forEach(p=>person.append(new Option(rosterName(p),p.id)));
-  const personLabel=el("label","회원");personLabel.append(person);
+  const personLabel=el("label",memberTerms("회원"));personLabel.append(person);
   form.prepend(
    personLabel,
    makeSelect("헌금 종류","o-type",[["tithe","십일조"],["sunday","주일헌금"],["thanksgiving","감사헌금"],["mission","선교헌금"],["building","건축헌금"],["other","기타"]],"sunday"),
@@ -1871,7 +1890,7 @@ async function renderOfferings(){
    }catch(err){moduleMsg(err.message||"헌금 내역을 저장하지 못했습니다.");}finally{setBusy(btn,false);}
   });
   root.append(form);
- }else root.append(el("p","본인에게 연결된 회원 계정의 헌금 내역만 표시됩니다. 개인별 헌금 내역은 다른 회원에게 공개되지 않습니다.","muted"));
+ }else root.append(el("p",memberTerms("본인에게 연결된 회원 계정의 헌금 내역만 표시됩니다. 개인별 헌금 내역은 다른 회원에게 공개되지 않습니다."),"muted"));
  const {data,error}=await supabase.from("religious_offering_records").select("id,offering_type,amount,offering_date,memo,person_id,organization_people(full_name,linked_user_id)").eq("organization_id",selectedOrg.id).order("offering_date",{ascending:false}).limit(500);
  if(error)throw error;
  const labels={tithe:"십일조",sunday:"주일헌금",thanksgiving:"감사헌금",mission:"선교헌금",building:"건축헌금",other:"기타"};
@@ -1886,7 +1905,7 @@ async function renderOfferings(){
 }
 async function openModule(key){
  $("module-dialog").classList.toggle("member-management-dialog",key==="members");
- activeModule=key;$("module-title").textContent=moduleInfo[key]?.[1]||"모임 관리";$("module-content").replaceChildren();moduleMsg("");if(!openModuleDialog($("module-dialog")))return;
+ activeModule=key;$("module-title").textContent=memberTerms(moduleInfo[key]?.[1]||"모임 관리");$("module-content").replaceChildren();moduleMsg("");if(!openModuleDialog($("module-dialog")))return;
  try{
   const org=selectedOrg;
   if(org)await refreshNicknameDirectory(org);
@@ -1901,11 +1920,11 @@ async function openModule(key){
   else if(key==="meetings")await renderMeetings();
   else if(key==="group_orders")await renderGroupOrders();
   else if(["duty_roster","volunteer_hours","study","welcome_guide","member_care","resource_booking"].includes(key)){
-   const {createCommunityModules}=await import("./modules/community.mjs?v=20261209-welcome-rule-file");
+   const {createCommunityModules}=await import("./modules/community.mjs?v=20261209-member-terms");
    const modules=createCommunityModules({
     $,el,act,makeForm,makeField,makeTextArea,makeSelect,loadPagedRows,canManageOrg,
     getContext:()=>({org:selectedOrg,userId:currentUserId,activeModule}),
-    supabase,moduleMsg,localToday,safeExternalUrl,accountNickname,callMemberManager,setBusy,money
+    supabase,moduleMsg,localToday,safeExternalUrl,accountNickname,callMemberManager,setBusy,money,memberTerms
    });
    await modules[key]();
   }
@@ -1961,7 +1980,7 @@ async function renderPeople(editId){
  if(registrationPanel){
   registrationPanel.id="member-registration-panel";
   registrationPanel.hidden=true;
-  registrationPanel.append(el("h3","회원 등록"));
+  registrationPanel.append(el("h3",memberTerms("회원 등록")));
  }
  if(person||registrationPanel){
   const p=person,f=makeForm("person-form",p?"변경사항 저장":"회원 등록");
@@ -1969,7 +1988,7 @@ async function renderPeople(editId){
    makeField("이름","p-name","text",p?.full_name,"회원 이름"),
    makeField("전화번호","p-phone","tel",p?.phone,"010-0000-0000"),
    makeField("졸업 기수","p-cohort","number",p?.graduation_cohort,"예: 1"),
-   makeSelect("회원등급","p-grade",[["정회원","정회원"],["운영진","운영진"],["명예회원","명예회원"]],p?.member_grade||"정회원"),
+   makeSelect(memberTerms("회원등급"),"p-grade",[["정회원","정회원"],["운영진","운영진"],["명예회원","명예회원"]],p?.member_grade||"정회원"),
    makeSelect("회비 납부 방식","p-plan",[["annual","연납"],["monthly","월납"],["exempt","회비 제외"]],p?.payment_plan||"annual")
   );
   if(p)f.append(act("취소","button-ghost",()=>renderPeople()));
@@ -1983,9 +2002,9 @@ async function renderPeople(editId){
   p.linked_user_id?accountNickname(p.linked_user_id,""):""]);
  const memberExportHeaders=[...memberHeaders,"별명"];
  tools.append(excelDownloadButton("회원 명단 엑셀 다운로드",()=>downloadExcel("모모_회원명단.xlsx",memberExportHeaders,memberRows)),
-  act("회원 명단 CSV 다운로드","button-ghost",()=>downloadCsv("모모_회원명단.csv",memberExportHeaders,memberRows)));
+  act(memberTerms("회원 명단 CSV 다운로드"),"button-ghost",()=>downloadCsv("모모_회원명단.csv",memberExportHeaders,memberRows)));
  if(registrationPanel){
-  const register=act("회원 등록","button-primary",()=>{
+  const register=act(memberTerms("회원 등록"),"button-primary",()=>{
    registrationPanel.hidden=!registrationPanel.hidden;
    register.setAttribute("aria-expanded",String(!registrationPanel.hidden));
   });
@@ -1994,12 +2013,12 @@ async function renderPeople(editId){
   tools.prepend(register);
   const importTools=el("div",null,"module-tools");
   const fileInput=el("input");fileInput.type="file";fileInput.accept=".xlsx,.csv,text/csv";fileInput.hidden=true;
-  const pick=act("회원 파일 올리기","button-ghost",()=>fileInput.click());
+  const pick=act(memberTerms("회원 파일 올리기"),"button-ghost",()=>fileInput.click());
   const preview=el("section",null,"custom-record-card");
   preview.hidden=true;
   importTools.append(
    excelDownloadButton("회원 등록 엑셀 양식",()=>downloadExcel("모모_회원등록양식.xlsx",memberHeaders,[])),
-   act("회원 등록 CSV 양식","button-ghost",()=>downloadCsv("모모_회원등록양식.csv",memberHeaders,[])),
+   act(memberTerms("회원 등록 CSV 양식"),"button-ghost",()=>downloadCsv("모모_회원등록양식.csv",memberHeaders,[])),
    pick,fileInput
   );
   registrationPanel.append(el("h3","파일로 일괄 등록"),
@@ -2022,7 +2041,7 @@ async function renderPeople(editId){
     const {valid,errors}=prepareMemberImport(rows,allPeople,organizationId,firstRow);
     if(!valid.length&&!errors.length)throw new Error("등록할 회원 정보가 없습니다.");
     if(valid.length>500)throw new Error("한 번에 최대 500명까지 등록할 수 있습니다. 파일을 나누어 다시 선택해 주세요.");
-    preview.append(el("h3","회원 등록 미리보기"),el("p","등록 가능 "+valid.length+"명 · 제외 "+errors.length+"명"));
+    preview.append(el("h3",memberTerms("회원 등록 미리보기")),el("p","등록 가능 "+valid.length+"명 · 제외 "+errors.length+"명"));
     if(valid.length){
      const names=el("ol");
      for(const person of valid.slice(0,20))names.append(el("li",person.full_name));
@@ -2076,7 +2095,7 @@ async function renderPeople(editId){
    return;
   }
   const canEdit=canOperate("members","update");
-  const headers=["기수","이름","전화번호","회원등급","회비 방식"];
+  const headers=["기수","이름","전화번호",memberTerms("회원등급"),"회비 방식"];
   if(canEdit)headers.push("관리");
   const rows=matches.map(person=>{
    const cells=[
@@ -2093,7 +2112,7 @@ async function renderPeople(editId){
      if(!confirm(person.full_name+" 회원을 비활성화할까요?"))return;
      const result=await supabase.from("organization_people").update({is_active:false,updated_at:new Date().toISOString()}).eq("organization_id",selectedOrg.id).eq("id",person.id);
      if(result.error)moduleMsg(result.error.message);
-     else{toast("회원이 비활성화되었습니다.");renderPeople();}
+     else{toast(memberTerms("회원이 비활성화되었습니다."));renderPeople();}
     }));
     cells.push(actions);
    }
@@ -2119,7 +2138,7 @@ async function sendOrganizationEventNotification(type,title,body,targetId=null) 
   if(Number(data?.sent||0)>0) {
    toast("회원 "+data.sent+"명에게 알림을 전달했습니다.");
   } else {
-   toast("내용은 저장됐지만 알림을 받을 회원이 없습니다. 회원 상태와 알림 설정을 확인해 주세요.");
+   toast(memberTerms("내용은 저장됐지만 알림을 받을 회원이 없습니다. 회원 상태와 알림 설정을 확인해 주세요."));
   }
  } catch(error) {
   console.warn("관리자 이벤트 알림 전달 실패:",error);
@@ -2249,7 +2268,7 @@ async function renderDues(){
    const group=groups.get(plan);
    for(const [key,button] of viewButtons)button.setAttribute("aria-pressed",String(key===plan));
    panel.setAttribute("aria-label",group.title);
-   panel.replaceChildren(group.list.children.length?group.list:el("p","해당하는 회원이 없습니다.","muted"));
+   panel.replaceChildren(group.list.children.length?group.list:el("p",memberTerms("해당하는 회원이 없습니다."),"muted"));
   }
   for(const [plan,group] of groups){
    const button=act(group.title+" "+group.list.children.length+"명","button-ghost",()=>showPlan(plan));
@@ -2900,7 +2919,7 @@ async function renderAttendance(){
     applyFilters();
    }else{
     content.append(exportActions,downloadStatus);
-    content.append(el("p","회원별로 저장된 행사 기록 중 참석한 비율입니다. 출석률이 같으면 공동 순위로 표시합니다.","muted"));
+    content.append(el("p",memberTerms("회원별로 저장된 행사 기록 중 참석한 비율입니다. 출석률이 같으면 공동 순위로 표시합니다."),"muted"));
     for(const item of items){
      const row=el("li");
      const info=el("div");
@@ -2938,7 +2957,7 @@ async function renderAttendance(){
     person,field:makeField(rosterName(person),"attendance-team-"+person.id,"text",teamFor(person),"예: 청룡팀")
    }));
    const teams=el("details",null,"attendance-team-settings");
-   teams.append(el("summary","회원별 팀 배정"));
+   teams.append(el("summary",memberTerms("회원별 팀 배정")));
    const excelTools=el("div",null,"module-tools");
    const excelMessage=el("p",null,"message");
    excelMessage.setAttribute("role","status");
@@ -2968,7 +2987,7 @@ async function renderAttendance(){
     finally{submit.disabled=false;}
    });
    excelTools.append(downloadTeams,teamFile,uploadTeams);
-   teams.append(el("p","팀 이름이 같으면 한 팀으로 표시됩니다. 엑셀에서 팀을 비워 두면 해당 회원의 팀 배정이 해제됩니다.","muted"),
+   teams.append(el("p",memberTerms("팀 이름이 같으면 한 팀으로 표시됩니다. 엑셀에서 팀을 비워 두면 해당 회원의 팀 배정이 해제됩니다."),"muted"),
     excelTools,excelMessage,...teamFields.map(({field})=>field));
    const message=el("p",null,"message");
    message.setAttribute("role","status");
@@ -3249,7 +3268,7 @@ async function renderAttendance(){
    teamSelect.addEventListener("change",()=>{activeTeam=teamSelect.value;updateSummary(true);});
    host.append(teamField);
   }
-  host.append(tools,inputs.length?list:el("p","등록된 회원이 없습니다.","muted"));
+  host.append(tools,inputs.length?list:el("p",memberTerms("등록된 회원이 없습니다."),"muted"));
   updateSummary(true);
  }
 
@@ -3836,7 +3855,7 @@ async function renderEventExpenses(openId=null){
     const members=(memberResult?.members||[]).filter(member=>member.status==="active")
      .sort((a,b)=>accountNickname(a.user_id).localeCompare(accountNickname(b.user_id),"ko")||a.user_id.localeCompare(b.user_id));
     if(!members.length){
-     editor.append(el("p","모모에 가입한 활성 회원이 있어야 정산을 등록할 수 있습니다.","muted"));
+     editor.append(el("p",memberTerms("모모에 가입한 활성 회원이 있어야 정산을 등록할 수 있습니다."),"muted"));
     }else{
      const form=makeForm("event-expense-form","정산 등록");
      const title=makeField("행사명","expense-title","text","","예: 송년회 식사비");
@@ -3850,7 +3869,7 @@ async function renderEventExpenses(openId=null){
      picker.append(el("legend","참가자"));
      const search=el("input");
      search.type="search";
-     search.placeholder="회원 별명 검색";
+     search.placeholder=memberTerms("회원 별명 검색");
      search.setAttribute("aria-label","참가자 별명 검색");
      const list=el("div",null,"event-expense-member-list");
      const preview=el("p",null,"attendance-summary");
@@ -4016,7 +4035,7 @@ async function renderTasks(filter="open",editId=null){
    if(result.error)throw result.error;
    if(!result.data){
     await renderTasks(filter);
-    moduleMsg("다른 회원이 먼저 변경했습니다. 새로 표시된 목록을 확인해 주세요.");
+    moduleMsg(memberTerms("다른 회원이 먼저 변경했습니다. 새로 표시된 목록을 확인해 주세요."));
     return;
    }
    toast("할 일을 저장했습니다.");
@@ -4039,7 +4058,7 @@ async function renderTasks(filter="open",editId=null){
   const schedule=makeSelect("연결할 일정 (선택)","task-schedule",
    [["","일정 연결 없음"],...schedules.map(item=>[item.id,item.event_date+" · "+item.title])],t?.schedule_id||"");
   form.prepend(title,deadline,assignee,schedule);
-  if(!memberResult)form.prepend(el("p","회원 목록을 불러오지 못했습니다. 담당자를 비워 두면 자원 신청을 받을 수 있습니다.","muted"));
+  if(!memberResult)form.prepend(el("p",memberTerms("회원 목록을 불러오지 못했습니다. 담당자를 비워 두면 자원 신청을 받을 수 있습니다."),"muted"));
   if(t)form.append(act("취소","button-ghost",()=>renderTasks(filter)));
   form.addEventListener("submit",async event=>{
    event.preventDefault();
@@ -4841,7 +4860,7 @@ async function renderMeals(){
   f.prepend(makeField("날짜","me-date","date",new Date().toISOString().slice(0,10)));
   f.prepend(makeField("시간","me-time","time",""));
   f.prepend(makeField("장소","me-location","text","","식당 또는 장소"));
-  if(events.length)root.append(el("p","운영진이 식사 모임을 등록하면 회원이 참석 여부를 선택할 수 있습니다.","muted"));
+  if(events.length)root.append(el("p",memberTerms("운영진이 식사 모임을 등록하면 회원이 참석 여부를 선택할 수 있습니다."),"muted"));
   f.addEventListener("submit",async e=>{e.preventDefault();const b=f.querySelector('[type="submit"]');setBusy(b,true,"등록 중…");try{
    const data={organization_id:selectedOrg.id,title:$("me-title").value.trim(),event_date:$("me-date").value,event_time:$("me-time").value||null,location:$("me-location").value.trim()||null,created_by:currentUserId};
    if(!data.title||!data.event_date)throw new Error("모임명과 날짜를 입력해 주세요.");
@@ -4869,7 +4888,7 @@ async function renderMeals(){
 }
 async function renderPhotos(){
  const root=$("module-content");root.replaceChildren();
- const note=el("p","회원은 사진을 올리고 본인이 올린 사진을 삭제할 수 있습니다. 사진은 모임별 비공개 저장소에 보관됩니다.","muted");root.append(note);
+ const note=el("p",memberTerms("회원은 사진을 올리고 본인이 올린 사진을 삭제할 수 있습니다. 사진은 모임별 비공개 저장소에 보관됩니다."),"muted");root.append(note);
  const form=el("form",null,"photo-upload-form"),label=el("label","사진 선택"),input=el("input");input.type="file";input.accept="image/jpeg,image/png,image/webp";input.multiple=true;label.append(input);form.append(label);const caption=makeField("사진 설명(선택)","photo-caption","text","","사진 설명");form.append(caption);const upload=el("button","사진 올리기","button button-primary");upload.type="submit";form.append(upload);root.append(form);
  const grid=el("div",null,"photo-grid");root.append(grid);
  async function load(){
