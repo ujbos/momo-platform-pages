@@ -1,4 +1,4 @@
-export function createCommunityModules({ $, el, act, makeForm, makeField, makeTextArea, makeSelect, loadPagedRows, canManageOrg, getContext, supabase, moduleMsg, localToday, safeExternalUrl, accountNickname, callMemberManager, setBusy }) {
+export function createCommunityModules({ $, el, act, makeForm, makeField, makeTextArea, makeSelect, loadPagedRows, canManageOrg, getContext, supabase, moduleMsg, localToday, safeExternalUrl, accountNickname, callMemberManager, setBusy, money }) {
  function context(key) {
   const {org,userId}=getContext();
   const root=$("module-content");
@@ -226,5 +226,158 @@ export function createCommunityModules({ $, el, act, makeForm, makeField, makeTe
   }
   if(!sessions.length)root.append(el("p","등록된 회차가 없습니다.","muted"));
  }
- return {duty_roster:renderDutyRoster,volunteer_hours:renderVolunteerHours,study:renderStudy};
+ async function renderWelcomeGuide(){
+  const {org,userId,root,admin,current,table,save,editor}=context("welcome_guide");
+  loading(root,"신규회원 안내를");
+  const result=await table("organization_welcome_guides").select("rules,dues,schedule,revision").eq("organization_id",org.id).maybeSingle();
+  if(result.error)throw result.error;
+  if(!current())return;
+  const guide=result.data;
+  const sections=[["rules","회칙과 이용 방법"],["dues","회비 안내"],["schedule","정기 일정"]];
+  const visible=sections.filter(([key])=>guide?.[key]?.trim());
+  const [checks,membership]=guide?await Promise.all([
+   loadPagedRows(()=>{
+    const query=table("organization_welcome_checks").select("user_id,section").eq("organization_id",org.id).eq("revision",guide.revision);
+    return (admin?query:query.eq("user_id",userId)).order("user_id").order("section");
+   }),
+   admin?callMemberManager("list").catch(()=>null):null
+  ]):[[],null];
+  if(!current())return;
+  root.replaceChildren();
+  if(admin){
+   const fields=sections.map(([key,label])=>{
+    const field=makeTextArea(label,"welcome-"+key,guide?.[key]||"","");
+    field.querySelector("textarea").maxLength=2500;
+    return field;
+   });
+   editor(guide?"안내 수정":"신규회원 안내 작성","안내 저장",fields,button=>{
+    const values=Object.fromEntries(sections.map(([key],index)=>[key,fieldValue(fields[index])]));
+    if(!Object.values(values).some(Boolean)){moduleMsg("안내를 한 항목 이상 입력해 주세요.");return;}
+    if(guide){
+     if(sections.every(([key])=>guide[key]===values[key])){moduleMsg("변경된 내용이 없습니다.");return;}
+     if(!confirm("안내를 변경하면 모든 항목의 확인을 다시 받습니다. 저장할까요?"))return;
+    }
+    save(button,()=>guide?table("organization_welcome_guides").update({...values,revision:guide.revision+1})
+     .eq("organization_id",org.id).eq("revision",guide.revision).select("organization_id").single():
+     table("organization_welcome_guides").insert({...values,organization_id:org.id}),renderWelcomeGuide);
+   });
+  }
+  if(!guide){root.append(el("p","등록된 신규회원 안내가 없습니다.","muted"));return;}
+  const checkSets=new Map();
+  for(const check of checks){
+   if(!checkSets.has(check.user_id))checkSets.set(check.user_id,new Set());
+   checkSets.get(check.user_id).add(check.section);
+  }
+  const mine=checkSets.get(userId)||new Set();
+  root.append(el("p","내 확인 · "+visible.filter(([key])=>mine.has(key)).length+" / "+visible.length+"개","attendance-summary"));
+  for(const [key,label] of visible){
+   const card=article(label,guide[key]);
+   if(mine.has(key))card.append(el("p","확인 완료","muted"));
+   else{
+    const button=act("확인했어요","button-primary",()=>save(button,async()=>{
+     const result=await table("organization_welcome_checks").insert({organization_id:org.id,user_id:userId,revision:guide.revision,section:key});
+     return result.error?.code==="23505"?{error:null}:result;
+    },renderWelcomeGuide));
+    card.append(button);
+   }
+   root.append(card);
+  }
+  if(admin&&membership){
+   const members=(membership.members||[]).filter(member=>member.status==="active");
+   const complete=members.filter(member=>visible.every(([key])=>checkSets.get(member.user_id)?.has(key)));
+   const detail=el("details",null,"custom-record-card");
+   detail.append(el("summary","회원 확인 현황 · 완료 "+complete.length+" / "+members.length+"명"));
+   const list=el("ul");
+   for(const member of members){
+    const count=visible.filter(([key])=>checkSets.get(member.user_id)?.has(key)).length;
+    list.append(el("li",accountNickname(member.user_id)+" · "+count+" / "+visible.length+"개 확인"));
+   }
+   detail.append(list);
+   root.append(detail);
+  }
+ }
+ async function renderMemberCare(editId=null,handlingId=null){
+  const {org,root,admin,current,table,read,save,editor}=context("member_care");
+  loading(root,"경조사 내역을");
+  const [events,handling,memberResult]=await Promise.all([
+   read("organization_care_events","id,category,event_date,title,announcement,shared","event_date"),
+   admin?loadPagedRows(()=>table("organization_care_handling").select("event_id,assignee_user_id,amount,status,memo")
+    .eq("organization_id",org.id).order("event_id")):[],
+   admin&&handlingId?callMemberManager("list").catch(()=>null):null
+  ]);
+  if(!current())return;
+  root.replaceChildren();
+  const records=new Map(handling.map(item=>[item.event_id,item]));
+  const categories=[["celebration","경사"],["condolence","조사"],["other","기타"]];
+  const statuses=[["pending","대기"],["working","진행 중"],["done","완료"]];
+  const edit=admin?events.find(event=>event.id===editId):null;
+  const handlingEvent=admin?events.find(event=>event.id===handlingId):null;
+  if(admin){
+   const category=makeSelect("구분","care-category",categories,edit?.category||"celebration");
+   const date=makeField("날짜","care-date","date",edit?.event_date||localToday());
+   const title=makeField("제목","care-title","text",edit?.title||"","");
+   const announcement=makeTextArea("안내 (선택)","care-announcement",edit?.announcement||"","");
+   const visibility=makeSelect("공개 범위","care-visibility",[["admin","관리자만"],["members","모임 회원"]],edit?.shared?"members":"admin");
+   title.querySelector("input").maxLength=120;
+   announcement.querySelector("textarea").maxLength=2000;
+   const form=editor(edit?"경조사 수정":"새 경조사 등록","저장",[category,date,title,announcement,visibility],button=>{
+    const values={category:fieldValue(category),event_date:fieldValue(date),title:fieldValue(title),
+     announcement:fieldValue(announcement),shared:fieldValue(visibility)==="members"};
+    if(!values.event_date||!values.title){moduleMsg("날짜와 제목을 입력해 주세요.");return;}
+    if(values.shared&&!edit?.shared&&!confirm("제목과 안내를 모임 회원에게 공개할까요?"))return;
+    save(button,()=>edit?table("organization_care_events").update(values).eq("organization_id",org.id).eq("id",edit.id).select("id").single():
+     table("organization_care_events").insert({...values,organization_id:org.id}),renderMemberCare);
+   },!!edit);
+   if(edit)form.append(act("취소","button-ghost",()=>handle(renderMemberCare())));
+  }
+  if(handlingEvent){
+   const data=records.get(handlingEvent.id);
+   const options=[["","미지정"],...(memberResult?.members||[]).filter(member=>member.status==="active")
+    .map(member=>[member.user_id,accountNickname(member.user_id)])];
+   if(data?.assignee_user_id&&!options.some(([id])=>id===data.assignee_user_id))
+    options.push([data.assignee_user_id,accountNickname(data.assignee_user_id)]);
+   const assignee=makeSelect("담당자","care-assignee",options,data?.assignee_user_id||"");
+   const amount=makeField("지원금 (원, 선택)","care-amount","number",data?.amount??"","");
+   amount.querySelector("input").max="1000000000";
+   const status=makeSelect("처리 상태","care-status",statuses,data?.status||"pending");
+   const memo=makeTextArea("관리자 메모 (선택)","care-memo",data?.memo||"","");
+   memo.querySelector("textarea").maxLength=1000;
+   const fields=[assignee,amount,status,memo];
+   if(!memberResult)fields.push(el("p","담당자 목록을 불러오지 못했습니다.","muted"));
+   const form=editor(handlingEvent.title+" · 관리자용 처리 내역","처리 내역 저장",fields,button=>{
+    const raw=fieldValue(amount);
+    const value=raw===""?null:Number(raw);
+    if(value!==null&&(!Number.isInteger(value)||value<0||value>1000000000)){
+     moduleMsg("지원금을 원 단위 정수로 입력해 주세요.");return;
+    }
+    save(button,()=>table("organization_care_handling").upsert({
+     organization_id:org.id,event_id:handlingEvent.id,assignee_user_id:fieldValue(assignee)||null,
+     amount:value,status:fieldValue(status),memo:fieldValue(memo)
+    },{onConflict:"organization_id,event_id"}),renderMemberCare);
+   },true);
+   form.append(act("취소","button-ghost",()=>handle(renderMemberCare())));
+  }
+  for(const event of events){
+   const card=article(event.title,event.event_date+" · "+categories.find(([key])=>key===event.category)?.[1]+
+    (admin?" · "+(event.shared?"회원 공개":"관리자만"):""));
+   if(event.announcement)card.append(el("p",event.announcement));
+   if(admin){
+    const data=records.get(event.id);
+    if(data){
+     card.append(el("p","처리 "+statuses.find(([key])=>key===data.status)?.[1]+
+      (data.assignee_user_id?" · 담당 "+accountNickname(data.assignee_user_id):"")+
+      (data.amount===null?"":" · 지원금 "+money(data.amount)),"muted"));
+     if(data.memo)card.append(el("p",data.memo));
+    }
+    const actions=el("div",null,"module-tools");
+    actions.append(act("안내 수정","button-ghost",()=>handle(renderMemberCare(event.id))),
+     act("관리자용 처리 내역","button-ghost",()=>handle(renderMemberCare(null,event.id))));
+    card.append(actions);
+   }
+   root.append(card);
+  }
+  if(!events.length)root.append(el("p","등록된 경조사가 없습니다.","muted"));
+ }
+
+ return {duty_roster:renderDutyRoster,volunteer_hours:renderVolunteerHours,study:renderStudy,welcome_guide:renderWelcomeGuide,member_care:renderMemberCare};
 }
