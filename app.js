@@ -25,6 +25,20 @@ function defaultModuleSetting(value,defaultValue,org=selectedOrg){
  return !value||value===memberTerms(defaultValue,org)?defaultValue:value;
 }
 
+const sharedUrl=new URL(location.href);
+if(sharedUrl.searchParams.has("share")){
+ const target={
+  organizationId:sharedUrl.searchParams.get("org"),
+  module:sharedUrl.searchParams.get("share"),
+  recordId:sharedUrl.searchParams.get("item")
+ };
+ if(["notices","schedule"].includes(target.module)&&isShareId(target.organizationId)&&isShareId(target.recordId)){
+  sessionStorage.setItem("momo-shared-record",JSON.stringify(target));
+ }
+ for(const key of ["org","share","item"])sharedUrl.searchParams.delete(key);
+ history.replaceState(history.state,"",sharedUrl);
+}
+
 const pushQuery=new URLSearchParams(location.search),pushOrganizationId=pushQuery.get("org"),pushNotificationId=pushQuery.get("notification");
 if(pushOrganizationId){sessionStorage.setItem("momo-push-org",pushOrganizationId);if(pushNotificationId)sessionStorage.setItem("momo-push-notification",pushNotificationId);history.replaceState({},document.title,location.pathname+location.hash);}
 const inviteQueryToken = new URLSearchParams(location.search).get("invite");
@@ -655,11 +669,10 @@ $("membership-link-copy").addEventListener("click",async()=>{
   try { await navigator.clipboard.writeText(value); toast("초대 링크를 복사했습니다."); }
   catch { $("membership-link-url").select(); document.execCommand("copy"); toast("초대 링크를 복사했습니다."); }
 });
-$("membership-link-share").addEventListener("click",async()=>{
+$("membership-link-share").addEventListener("click",()=>{
   const url=$("membership-link-url").value;
-  const text=selectedOrg.name+" 모임에 초대합니다. 링크를 열어 가입 신청해 주세요. "+url;
-  if(navigator.share){try{await navigator.share({title:selectedOrg.name+" 모임 초대",text,url});}catch(err){if(err.name!=="AbortError")message("membership-link-result-message","공유 창을 열지 못했습니다. 링크 복사를 이용해 주세요.");}}
-  else {try{await navigator.clipboard.writeText(text);toast("초대 문구와 링크를 복사했습니다. 카카오톡이나 밴드에 붙여넣으세요.");}catch{message("membership-link-result-message","링크 복사 버튼을 이용해 주세요.");}}
+  if(!selectedOrg||!canManageOrg(selectedOrg)||!url)return;
+  openSocialShare("모임 초대 공유",selectedOrg.name+" 모임에 초대합니다. 링크를 열어 가입 신청해 주세요.",url);
 });
 $("membership-invite-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -817,6 +830,12 @@ async function loadWorkspace() {
   renderOrganizations();
   showView("dashboard-view");
   await loadDashboardNotifications();
+  const sharedRecord=sessionStorage.getItem("momo-shared-record");
+  if(sharedRecord){
+    sessionStorage.removeItem("momo-shared-record");
+    await openSharedRecord(JSON.parse(sharedRecord));
+    return;
+  }
   const deepId=sessionStorage.getItem("momo-push-org");
   if (deepId) {
     const organization = memberships.find(org => org.id === deepId);
@@ -825,6 +844,97 @@ async function loadWorkspace() {
     sessionStorage.removeItem("momo-push-notification");
     if (organization) await openPushNotification(organization, notificationId);
   }
+}
+
+function isShareId(value){
+ return typeof value==="string"&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
+}
+
+function highlightModuleTarget(id){
+ const target=$("module-content").querySelector('[data-notification-target="'+CSS.escape(id)+'"]');
+ if(!target)return false;
+ target.scrollIntoView({behavior:"smooth",block:"center"});
+ target.classList.add("notification-target-highlight");
+ return true;
+}
+
+async function openSharedRecord({organizationId,module,recordId}){
+ if(!["notices","schedule"].includes(module)||!isShareId(recordId))return;
+ const organization=memberships.find(org=>org.id===organizationId);
+ if(!organization){
+  toast("이 링크는 해당 모임에 가입한 구성원이 열 수 있습니다.");
+  return;
+ }
+ try{
+  await openOrganization(organization);
+  if(selectedOrg?.id!==organizationId)return;
+  if(!$("module-grid").querySelector('[data-module-key="'+module+'"]')){
+   toast("현재 모임에서 이 관리항목을 사용할 수 없습니다.");
+   return;
+  }
+  await openModule(module);
+  if(selectedOrg?.id===organizationId&&activeModule===module&&!highlightModuleTarget(recordId)){
+   toast("공유된 항목을 찾을 수 없습니다.");
+  }
+ }catch(error){
+  console.warn("공유 링크 열기 실패",error);
+  toast("공유 링크를 열지 못했습니다.");
+ }
+}
+
+function shareOrganizationRecord(organization,module,id){
+ const isNotice=module==="notices";
+ const url=new URL(location.pathname,location.origin);
+ url.search=new URLSearchParams({org:organization.id,share:module,item:id});
+ openSocialShare(isNotice?"공지 공유":"일정 공유",
+  isNotice?"모모에 새 공지가 있습니다.":"모모에서 모임 일정을 확인해 주세요.",url.href,true);
+}
+
+function openSocialShare(title,text,url,membersOnly=false){
+ const {dialog,content}=attendanceDialog(title,"social-share-dialog");
+ const note=el("p",membersOnly?"링크를 받은 사람은 로그인 후 모임 가입 권한으로 상세 내용을 확인합니다.":"초대 링크를 받을 사람이나 채팅방을 선택해 주세요.","muted");
+ const draft=makeTextArea("공유 문구","social-share-draft",text,"");
+ const draftInput=draft.querySelector("textarea");
+ draftInput.maxLength=500;
+ draftInput.rows=3;
+ const linkField=makeField("공유 링크","social-share-link","url",url,"");
+ linkField.querySelector("input").readOnly=true;
+ const actions=el("div",null,"module-tools");
+ const status=el("p",null,"message");
+ status.setAttribute("role","status");
+ const payload=()=>[draftInput.value.trim(),url].filter(Boolean).join("\n");
+ const band=el("a","네이버 밴드","button button-ghost");
+ band.target="_blank";
+ band.rel="noopener noreferrer";
+ function updateBandLink(){
+  const destination=new URL("https://band.us/plugin/share");
+  destination.searchParams.set("body",payload());
+  destination.searchParams.set("route",location.hostname);
+  band.href=destination.href;
+ }
+ updateBandLink();
+ draftInput.addEventListener("input",updateBandLink);
+ if(typeof navigator.share==="function"){
+  actions.append(act("카카오톡·문자 등","button-primary",async()=>{
+   try{
+    await navigator.share({title,text:draftInput.value.trim(),url});
+   }catch(error){
+    if(error.name!=="AbortError")status.textContent="공유 앱을 열지 못했습니다. 문구와 링크 복사를 이용해 주세요.";
+   }
+  }));
+ }
+ actions.append(band,act("문구와 링크 복사","button-ghost",async()=>{
+  try{
+   await navigator.clipboard.writeText(payload());
+   status.textContent="복사했습니다. 카카오톡, 밴드 또는 문자에 붙여넣으세요.";
+  }catch{
+   linkField.querySelector("input").select();
+   status.textContent="링크가 선택되었습니다. 길게 눌러 복사하거나 키보드에서 복사해 주세요.";
+  }
+ }));
+ content.append(note,draft,linkField,actions,status);
+ document.body.append(dialog);
+ if(!openModuleDialog(dialog))dialog.remove();
 }
 
 async function loadDashboardNotifications(){
@@ -881,6 +991,7 @@ async function renderOrganizationModules(org){
   const row=map.get(key);if(!row?.enabled)return;const cfg=row.settings||{};
   const card=el("article",null,"module-card module-card-active");
   card.append(el("div",cfg.icon||info[0],"module-icon"),el("h3",localizedModuleLabel(cfg.title,info[1],org)),el("p",localizedModuleLabel(cfg.description,info[2],org)));
+  card.dataset.moduleKey=key;
   card.tabIndex=0;card.setAttribute("role","button");card.addEventListener("click",()=>openModule(key));
   card.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();openModule(key);}});cards.set(key,card);
  });
@@ -1019,15 +1130,7 @@ async function openOrganizationNotification(item) {
     } else {
       await openModule(notificationModules.get(item.notification_type));
       if (selectedOrg?.id !== organization.id) return;
-      if (item.target_id) {
-        const target = $("module-content").querySelector(
-          '[data-notification-target="' + CSS.escape(item.target_id) + '"]'
-        );
-        if (target) {
-          target.scrollIntoView({ behavior: "smooth", block: "center" });
-          target.classList.add("notification-target-highlight");
-        }
-      }
+      if (item.target_id) highlightModuleTarget(item.target_id);
     }
     if (!item.read_at) {
       const { error } = await supabase.from("organization_notifications")
@@ -4600,10 +4703,9 @@ function scheduleDeadlineForDate(firstDate,deadline,eventDate){
 
 async function renderSchedules(editId){
  const root=$("module-content");const organization=selectedOrg;root.replaceChildren();
- const r=await supabase.from("organization_schedules").select("*").eq("organization_id",selectedOrg.id).order("event_date",{ascending:false});
- if(r.error)throw r.error;
+ const items=await loadPagedRows(()=>supabase.from("organization_schedules").select("*")
+  .eq("organization_id",organization.id).order("event_date",{ascending:false}).order("id"));
  if(selectedOrg?.id!==organization.id||activeModule!=="schedule")return;
- const items=r.data||[];
  if(editId?canOperate("schedule","update"):canOperate("schedule","create")){
   const p=items.find(x=>x.id===editId),f=makeForm("schedule-form",p?"일정 수정":"일정 등록");
 
@@ -4676,6 +4778,7 @@ async function renderSchedules(editId){
  }
  const rows=items.map(p=>{const a=el("div",null,"module-actions");
  const title=el("div",p.title,"schedule-title");
+ a.append(act("SNS 공유","button-ghost",()=>shareOrganizationRecord(organization,"schedule",p.id)));
  if(p.attendance_survey_enabled)title.append(el("small","참석 조사는 투표·설문에서 확인","muted"));
  if(canOperate("schedule","update") || canOperate("schedule","delete")){if(canOperate("schedule","update"))a.append(act("수정","button-ghost",()=>renderSchedules(p.id)));if(canOperate("schedule","delete"))a.append(act("삭제","button-danger",async()=>{if(!confirm("이 일정을 삭제할까요?"))return;const q=await supabase.from("organization_schedules").delete().eq("organization_id",selectedOrg.id).eq("id",p.id);if(q.error)moduleMsg(q.error.message);else{toast("일정이 삭제되었습니다.");renderSchedules();}}));}
  return[moduleDate(p.event_date),p.event_time||"-",title,p.location||"-",p.content||"",a];});
@@ -4791,6 +4894,7 @@ async function renderNotices(editId){
   card.append(head);
   if(notice.content?.trim())card.append(el("p",notice.content));
   const actions=el("div",null,"module-tools");
+  actions.append(act("SNS 공유","button-ghost",()=>shareOrganizationRecord(org,"notices",notice.id)));
   if(notice.acknowledgement_required){
    const status=el("p",null,"muted");
    status.setAttribute("role","status");
