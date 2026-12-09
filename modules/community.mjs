@@ -1,4 +1,4 @@
-export function createCommunityModules({ $, el, act, makeForm, makeField, makeTextArea, makeSelect, loadPagedRows, canManageOrg, getContext, supabase, moduleMsg, localToday, safeExternalUrl, accountNickname, callMemberManager, setBusy, money, memberTerms }) {
+export function createCommunityModules({ $, el, act, makeForm, makeField, makeTextArea, makeSelect, loadPagedRows, canManageOrg, getContext, supabase, moduleMsg, localToday, safeExternalUrl, accountNickname, callMemberManager, setBusy, money, memberTerms, openSocialShare }) {
  function context(key) {
   const {org,userId}=getContext();
   const root=$("module-content");
@@ -808,5 +808,14 @@ export function createCommunityModules({ $, el, act, makeForm, makeField, makeTe
  }
 
 
- return {subgroups:renderSubgroups,activity_handover:renderActivityHandover,duty_roster:renderDutyRoster,volunteer_hours:renderVolunteerHours,study:renderStudy,welcome_guide:renderWelcomeGuide,member_care:renderMemberCare,resource_booking:renderResourceBooking};
+ async function renderScripture(){
+  const moduleContext=context("scripture");
+  loading(moduleContext.root,"경전 모듈을");
+  const {openScripture}=await import("./scripture.mjs?v=20261209-scripture");
+  if(!moduleContext.current())return;
+  await openScripture({...moduleContext,el,act,makeSelect,makeField,makeTextArea,
+   moduleMsg,localToday,loadPagedRows,accountNickname,openSocialShare});
+ }
+
+ return {scripture:renderScripture,subgroups:renderSubgroups,activity_handover:renderActivityHandover,duty_roster:renderDutyRoster,volunteer_hours:renderVolunteerHours,study:renderStudy,welcome_guide:renderWelcomeGuide,member_care:renderMemberCare,resource_booking:renderResourceBooking};
 }
