@@ -804,6 +804,7 @@ async function loadWorkspace() {
   await supabase.functions.invoke("momo-manage-members", { body: { action: "accept_invites" } });
   const { data, error } = await supabase.from("organization_memberships")
     .select("organization_id, role, status, organizations(id,name,slug,logo_url,organization_type,is_public,description,region,brand_primary_color,brand_accent_color)")
+    .eq("user_id", user.id)
     .in("status", ["active","pending"]);
   if (error) {
     showView("dashboard-view");
