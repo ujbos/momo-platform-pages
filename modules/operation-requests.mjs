@@ -2,13 +2,13 @@ const kinds={purchase:"물품 구매",event:"행사비 지출",settlement:"행�
 const states={pending:"검토 대기",approved:"승인",rejected:"반려",completed:"처리 완료",withdrawn:"철회"};
 
 export async function openOperationRequests(context,filter="all",editing=""){
- const {org,userId,root,admin,current,table,read,save,editor,el,act,makeSelect,makeField,makeTextArea,money,accountNickname,moduleMsg}=context;
+ const {org,userId,root,admin,current,table,read,save,editor,el,act,makeSelect,makeField,makeTextArea,money,accountNickname,moduleMsg,callMemberManager}=context;
  const name="organization_operation_requests";
  const reload=(status=filter,id="")=>openOperationRequests(context,status,id);
  const open=(status,id)=>reload(status,id).catch(error=>{if(current())moduleMsg(error.message);});
  const value=field=>field.querySelector("input,select,textarea").value.trim();
  root.replaceChildren(el("p","운영 요청을 불러오는 중…","muted"));
- const rows=await read(name,"id,requester_id,kind,title,details,requested_amount,status,review_note,reviewed_by,reviewed_at,completion_note,completed_at,linked_record_label,finance_id,event_expense_id,period_start,period_end,created_at","created_at");
+ const rows=await read(name,"id,requester_id,kind,title,details,requested_amount,status,review_note,reviewed_by,reviewed_at,completion_note,completed_at,linked_record_label,finance_id,event_expense_id,period_start,period_end,approver_ids,approval_steps,created_at","created_at");
  if(!current())return;
  root.replaceChildren();
 
@@ -46,7 +46,7 @@ export async function openOperationRequests(context,filter="all",editing=""){
   if(!data.title||!data.details){moduleMsg("제목과 요청 내용을 입력해 주세요.");return;}
   save(button,()=>table(name).insert(data),()=>reload("pending"));
  });
- root.append(el("p",admin?"모임의 운영 요청을 검토합니다.":"내 요청과 처리 결과를 확인할 수 있습니다.","muted"));
+ root.append(el("p",admin?"모임의 운영 요청을 검토합니다.":"내 요청과 지정된 결재를 확인할 수 있습니다.","muted"));
  const picker=makeSelect("상태","operation-filter",[["all","전체"],...Object.entries(states)],filter);
  picker.addEventListener("change",()=>open(value(picker)));
  root.append(picker);
@@ -64,7 +64,17 @@ export async function openOperationRequests(context,filter="all",editing=""){
   if(row.completion_note)card.append(el("p","처리 기록 · "+row.completion_note,"notice-content"));
   if(row.linked_record_label)card.append(el("p",(row.finance_id?"연결된 재정 지출 · ":"연결된 행사비 정산 · ")+row.linked_record_label));
   const actions=el("div",null,"module-tools");
-  if(admin&&row.status==="pending")actions.append(act("검토하기","button-ghost",()=>open(filter,row.id)));
+  const closing=row.kind==="closing";
+  const steps=row.approval_steps||{};
+  const approvers=row.approver_ids||[];
+  const canReview=closing?approvers.includes(userId)&&!steps[userId]:admin;
+  if(closing)card.append(el("p",approvers.length
+   ?"결재 · "+approvers.map(id=>accountNickname(id,"결재자")+" ("+(states[steps[id]?.decision]||"대기")+")").join(" · ")
+   :"결재자 지정 대기"));
+  if(row.status==="pending"&&canReview)actions.append(act(closing?"결재하기":"검토하기","button-ghost",()=>open(filter,row.id)));
+  if(closing&&admin&&row.status==="pending")actions.append(act("결재자 지정","button-ghost",()=>open(filter,"assign:"+row.id)));
+  if(closing&&["approved","completed"].includes(row.status))
+   actions.append(act("결재문서 보기","button-ghost",()=>showDocument(row)));
   if(admin&&row.status==="approved")actions.append(act("완료 처리","button-ghost",()=>open(filter,row.id)));
   if(row.requester_id===userId&&row.status==="pending"){
    const withdraw=act("요청 철회","button-ghost",()=>{
@@ -74,16 +84,83 @@ export async function openOperationRequests(context,filter="all",editing=""){
   }
   if(actions.childElementCount)card.append(actions);
   root.append(card);
-  if(admin&&row.id===editing){
-   if(row.status==="pending")review(row);
-   if(row.status==="approved")await complete(row);
-   if(!current())return;
-  }
+  if(row.id===editing&&row.status==="pending"&&canReview)review(row);
+  if(row.id===editing&&row.status==="approved"&&admin)await complete(row);
+  if(closing&&admin&&row.status==="pending"&&editing==="assign:"+row.id)await assign(row);
+  if(!current())return;
  }
 
  function transition(button,row,data){
   return save(button,()=>table(name).update(data).eq("organization_id",org.id)
-   .eq("id",row.id).eq("status",row.status).select("id").single(),()=>reload(data.status));
+   .eq("id",row.id).eq("status",row.status).select("status").single(),saved=>reload(saved.status));
+ }
+ async function assign(row){
+  const data=await callMemberManager("list");
+  if(!current())return;
+  const steps=row.approval_steps||{};
+  const options=(data.members||[]).filter(person=>person.status==="active"||steps[person.user_id])
+   .map(person=>[person.user_id,accountNickname(person.user_id,"별명 미등록")]);
+  for(const id of Object.keys(steps)){
+   if(!options.some(([user])=>user===id))options.push([id,accountNickname(id,"기존 결재자")]);
+  }
+  options.sort((a,b)=>a[1].localeCompare(b[1],"ko"));
+  const fields=el("fieldset");
+  fields.append(el("legend","결재자 선택 (최대 10명)"));
+  const checks=options.map(([id,label])=>{
+   const field=el("label",null,"notice-pin-option"),input=el("input");
+   input.type="checkbox";
+   input.checked=row.approver_ids.includes(id);
+   input.disabled=!!steps[id];
+   field.append(input,el("span",label+(steps[id]?" · 결재 완료":"")));
+   fields.append(field);
+   return [id,input];
+  });
+  const form=editor(row.title+" · 결재자 지정","결재자 저장",[fields],button=>{
+   const ids=checks.filter(([,input])=>input.checked).map(([id])=>id);
+   if(ids.length<1||ids.length>10){moduleMsg("결재자를 1~10명 선택해 주세요.");return;}
+   save(button,()=>table(name).update({approver_ids:ids}).eq("organization_id",org.id).eq("id",row.id)
+    .eq("status","pending").select("id").single(),()=>reload());
+  },true);
+  form.append(act("닫기","button-ghost",()=>open(filter)));
+ }
+
+ function showDocument(row){
+  const popup=window.open("","_blank");
+  if(!popup){moduleMsg("결재문서를 열 수 있도록 이 사이트의 팝업을 허용해 주세요.");return;}
+  popup.opener=null;
+  const doc=popup.document;
+  doc.documentElement.lang="ko";
+  doc.title="재정 결산 결재문서";
+  const style=doc.createElement("style");
+  style.textContent="body{font:16px/1.6 sans-serif;margin:32px auto;padding:0 20px;max-width:800px;color:#171717} p,td{white-space:pre-wrap;overflow-wrap:anywhere} table{border-collapse:collapse;width:100%} td,th{border:1px solid #777;padding:8px;text-align:left} button{font:inherit;padding:8px 14px}@media print{button{display:none}body{margin:0}tr{break-inside:avoid}}";
+  doc.head.append(style);
+  function append(parent,tag,value){
+   const node=doc.createElement(tag);node.textContent=value;parent.append(node);return node;
+  }
+  function date(value){
+   return value?new Date(value).toLocaleString("ko-KR",{timeZone:"Asia/Seoul"}):"";
+  }
+  const print=append(doc.body,"button","인쇄 / PDF 저장");
+  print.addEventListener("click",()=>popup.print());
+  append(doc.body,"h1","재정 결산 결재문서");
+  append(doc.body,"p","문서 번호 "+row.id);
+  append(doc.body,"p","모임 "+org.name+"\n제목 "+row.title+"\n결산 기간 "+row.period_start+" ~ "+row.period_end
+   +"\n요청자 "+accountNickname(row.requester_id,"작성자")+"\n최종 승인 "+date(row.reviewed_at)
+   +(row.completed_at?"\n처리 완료 "+date(row.completed_at):""));
+  append(doc.body,"h2","결산 내용");
+  append(doc.body,"p",row.details);
+  append(doc.body,"h2","결재 내역");
+  const table=append(doc.body,"table","");
+  const heading=append(table,"tr","");
+  for(const label of ["결재자","결과","결재 일시","의견"])append(heading,"th",label);
+  const ids=row.approver_ids.length?row.approver_ids:[row.reviewed_by];
+  for(const id of ids){
+   const step=row.approval_steps[id]||{decision:"approved",at:row.reviewed_at,note:row.review_note};
+   const tr=append(table,"tr","");
+   for(const value of [accountNickname(id,"결재자"),states[step.decision],date(step.at),step.note||"–"])
+    append(tr,"td",value);
+  }
+  if(row.completion_note){append(doc.body,"h2","처리 기록");append(doc.body,"p",row.completion_note);}
  }
  function review(row){
   const decision=makeSelect("검토 결과","operation-decision",[["approved","승인"],["rejected","반려"]],"approved");
