@@ -8,7 +8,7 @@
   <title>모모 | 모두의 모임</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./momo-icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./styles.css?v=20261209-photo-scroll">
+  <link rel="stylesheet" href="./styles.css?v=20261209-nicknames">
 </head>
 <body>
   <div class="app-shell">
@@ -18,7 +18,7 @@
         <span><strong>모모</strong><small>모두의 모임</small></span>
       </a>
       <div class="top-actions">
-        <span id="user-label" class="user-label"></span>
+        <button id="user-label" class="button button-ghost user-label hidden" type="button" aria-label="내 별명 변경"></button>
         <button id="logout-btn" class="button button-ghost hidden">로그아웃</button>
       </div>
     </header>
@@ -36,6 +36,7 @@
           </div>
           <form id="auth-form">
             <label>이메일<input id="email" type="email" autocomplete="email" placeholder="이메일 주소" required></label>
+            <label id="signup-nickname-field" class="hidden">별명<input id="signup-nickname" type="text" autocomplete="nickname" minlength="2" maxlength="24" placeholder="모임에서 사용할 별명" disabled></label>
             <label>비밀번호<input id="password" type="password" autocomplete="current-password" minlength="8" placeholder="8자 이상" required></label>
             <button id="auth-submit" class="button button-primary full" type="submit">로그인</button>
           </form>
@@ -95,6 +96,18 @@
     </main>
     <footer>© MOMO · 모두의 모임 <span>모임을 편하게, 관리는 쉽게.</span></footer>
   </div>
+  <dialog id="nickname-dialog" class="dialog" aria-labelledby="nickname-heading">
+    <h2 id="nickname-heading">별명 설정</h2>
+    <p class="muted">모임 명단과 주문 내역에 표시할 별명을 정해 주세요.</p>
+    <form id="nickname-form">
+      <label>별명<input id="profile-nickname" type="text" autocomplete="nickname" minlength="2" maxlength="24" required></label>
+      <p id="nickname-message" class="message" role="status"></p>
+      <div class="module-tools">
+        <button id="nickname-save" class="button button-primary" type="submit">별명 저장</button>
+        <button id="nickname-cancel" class="button button-ghost" type="button">닫기</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="public-org-detail-dialog" class="dialog public-org-detail-dialog">
     <div class="dialog-head"><div><h2 id="public-org-detail-title">모임 상세 정보</h2></div><button type="button" class="close-btn" aria-label="닫기" onclick="this.closest('dialog').close()">×</button></div>
     <div id="public-org-detail-body" class="public-org-detail-body"></div>
@@ -221,6 +234,6 @@
     </div>
   </section>
   <div id="toast" class="toast" role="status"></div>
-  <script type="module" src="./app.js?v=20261209-meetings-orders"></script>
+  <script type="module" src="./app.js?v=20261209-nicknames"></script>
 </body>
 </html>

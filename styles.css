@@ -1180,3 +1180,16 @@ input,select,textarea{font-size:16px}
 .golf-player-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 8px; }
 .golf-round-details summary { cursor: pointer; font-weight: 700; }
 .golf-round-details .module-table { min-width: 0; }
+
+
+.top-actions .user-label {
+  min-width: 0;
+  padding-inline: 8px;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .top-actions .user-label { max-width: 130px; }
+}
