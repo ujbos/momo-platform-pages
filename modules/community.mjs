@@ -828,7 +828,7 @@ export function createCommunityModules({ $, el, act, makeForm, makeField, makeTe
  async function renderOperationRequests(){
   const moduleContext=context("operation_requests");
   loading(moduleContext.root,"운영 요청을");
-  const {openOperationRequests}=await import("./operation-requests.mjs?v=20261209-operation-requests");
+  const {openOperationRequests}=await import("./operation-requests.mjs?v=20261209-closing-approvals");
   if(!moduleContext.current())return;
   await openOperationRequests({...moduleContext,el,act,makeSelect,makeField,makeTextArea,money,accountNickname,moduleMsg});
  }
