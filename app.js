@@ -18,7 +18,7 @@ if (inviteQueryToken && /^[a-f0-9]{64}$/i.test(inviteQueryToken)) {
   history.replaceState({}, document.title, location.pathname + location.hash);
 }
 
-const { moduleRegistry, moduleInfo, moduleCategories } = await import("./modules/registry.mjs?v=20261209-riding");
+const { moduleRegistry, moduleInfo, moduleCategories } = await import("./modules/registry.mjs?v=20261209-meetings-orders");
 const { modulePermissionCatalog, modulePermissionActions } = await import("./modules/permissions.mjs");
 const organizationTemplates = {
  sports:{base:["members","schedule","attendance","notices"],extra:["dues","finance","photos","resources","meals","tournament"]},
@@ -1721,6 +1721,8 @@ async function openModule(key){
   else if(key==="attendance")await renderAttendance();
   else if(key==="schedule")await renderSchedules();
   else if(key==="polls")await renderPolls();
+  else if(key==="meetings")await renderMeetings();
+  else if(key==="group_orders")await renderGroupOrders();
   else if(key==="tasks")await renderTasks();
   else if(key==="notices")await renderNotices();
   else if(key==="photos")await renderPhotos();
@@ -3901,6 +3903,247 @@ async function renderTasks(filter="open",editId=null){
  }
  if(!list.childElementCount)list.append(el("p","표시할 할 일이 없습니다.","muted"));
  root.append(list);
+}
+
+async function renderMeetings(editId=null){
+ const root=$("module-content");
+ const org=selectedOrg;
+ const admin=canManageOrg(org);
+ const current=()=>selectedOrg?.id===org.id&&activeModule==="meetings"&&$("module-dialog").open;
+ root.replaceChildren(el("p","회의록을 불러오는 중…","muted"));
+ const fetch= (table,fields)=>loadPagedRows(()=>supabase.from(table).select(fields).eq("organization_id",org.id).order("id"));
+ const [meetings,polls,tasks]=await Promise.all([
+  loadPagedRows(()=>supabase.from("organization_meetings")
+   .select("id,title,meeting_date,agenda,decisions,follow_up,poll_id,task_id,revision")
+   .eq("organization_id",org.id).order("meeting_date",{ascending:false}).order("id")),
+  fetch("organization_polls","id,question,kind,choices,deadline,closed"),
+  fetch("organization_tasks","id,title,assignee_name,due_date,completed")
+ ]);
+ if(!current())return;
+ root.replaceChildren();
+ const pollMap=new Map(polls.map(poll=>[poll.id,poll]));
+ const taskMap=new Map(tasks.map(task=>[task.id,task]));
+ const editing=admin?meetings.find(row=>row.id===editId):null;
+ if(admin){
+  const editor=el("details",null,"custom-record-card");
+  editor.open=!!editing;
+  const form=makeForm("meeting-form",editing?"회의록 수정 저장":"회의록 등록");
+  const title=makeField("회의명","meeting-title","text",editing?.title||"","예: 정기총회");
+  const date=makeField("회의 날짜","meeting-date","date",editing?.meeting_date||localToday());
+  const agenda=makeTextArea("안건","meeting-agenda",editing?.agenda||"","");
+  const decisions=makeTextArea("의결 결과 (선택)","meeting-decisions",editing?.decisions||"","");
+  const follow=makeTextArea("후속 조치 (선택)","meeting-follow",editing?.follow_up||"","");
+  const poll=makeSelect("관련 투표·설문 (선택)","meeting-poll",[["","연결 없음"],...polls.map(row=>[row.id,row.question])],editing?.poll_id||"");
+  const task=makeSelect("관련 할 일 (선택)","meeting-task",[["","연결 없음"],...tasks.map(row=>[row.id,row.title])],editing?.task_id||"");
+  const status=el("p",null,"message");
+  status.setAttribute("role","status");
+  title.querySelector("input").maxLength=120;
+  for(const field of [agenda,decisions,follow])field.querySelector("textarea").maxLength=4000;
+  form.prepend(title,date,agenda,decisions,follow,poll,task,status);
+  if(editing)form.append(act("취소","button-ghost",()=>renderMeetings().catch(error=>moduleMsg(error.message))));
+  editor.append(el("summary",editing?"회의록 수정":"새 회의록 작성"),form);
+  root.append(editor);
+  form.addEventListener("submit",async event=>{
+   event.preventDefault();
+   const button=form.querySelector('[type="submit"]');
+   if(!current()||button.disabled)return;
+   const value=field=>field.querySelector("input,textarea,select").value.trim();
+   const values={title:value(title),meeting_date:value(date),agenda:value(agenda),decisions:value(decisions),
+    follow_up:value(follow),poll_id:value(poll)||null,task_id:value(task)||null};
+   if(!values.title||!values.meeting_date||!values.agenda){status.textContent="회의명, 날짜, 안건을 입력해 주세요.";return;}
+   setBusy(button,true,"저장 중…");
+   try{
+    const table=supabase.from("organization_meetings");
+    const query=editing?table.update({...values,revision:editing.revision+1}).eq("organization_id",org.id)
+     .eq("id",editing.id).eq("revision",editing.revision):table.insert({...values,organization_id:org.id,created_by:currentUserId});
+    const result=await query.select("id").maybeSingle();
+    if(result.error)throw result.error;
+    if(!result.data)throw new Error("다른 관리자가 먼저 수정했습니다. 회의록을 다시 열어 주세요.");
+    toast("회의록을 저장했습니다.");
+    if(current())await renderMeetings();
+   }catch(error){if(current())status.textContent=error.message;}
+   finally{setBusy(button,false);}
+  });
+ }
+ for(const meeting of meetings){
+  const card=el("article",null,"notice-card");
+  card.append(el("h3",meeting.title),el("p",meeting.meeting_date,"muted"));
+  const detail=el("details");
+  detail.append(el("summary","안건·의결 결과 보기"));
+  for(const [label,value] of [["안건",meeting.agenda],["의결 결과",meeting.decisions],["후속 조치",meeting.follow_up]]){
+   if(value)detail.append(el("strong",label),el("p",value));
+  }
+  const poll=pollMap.get(meeting.poll_id);
+  if(poll)detail.append(act("관련 투표 · "+poll.question,"button-ghost",()=>openPoll(poll,root,org,admin)));
+  const task=taskMap.get(meeting.task_id);
+  if(task)detail.append(el("p","관련 할 일 · "+task.title+" · "+(task.completed?"완료":"진행 중")+
+   (task.assignee_name?" · 담당 "+task.assignee_name:"")+(task.due_date?" · 마감 "+task.due_date:"")));
+  card.append(detail);
+  if(admin)card.append(act("회의록 수정","button-ghost",()=>renderMeetings(meeting.id).catch(error=>moduleMsg(error.message))));
+  root.append(card);
+ }
+ if(!meetings.length)root.append(el("p","등록된 회의록이 없습니다.","muted"));
+}
+
+function groupOrderTotals(options,items){
+ const totals=options.map(()=>0);
+ for(const item of items)totals[item.option_index]+=item.quantity;
+ return totals;
+}
+
+async function renderGroupOrders(openId=null){
+ const root=$("module-content");
+ const org=selectedOrg;
+ const userId=currentUserId;
+ const admin=canManageOrg(org);
+ const current=()=>selectedOrg?.id===org.id&&currentUserId===userId&&activeModule==="group_orders"&&$("module-dialog").open;
+ root.replaceChildren(el("p","단체 주문을 불러오는 중…","muted"));
+ const orders=await loadPagedRows(()=>supabase.from("organization_group_orders")
+  .select("id,title,description,options,deadline,closed").eq("organization_id",org.id)
+  .order("deadline",{ascending:false}).order("id"));
+ if(!current())return;
+ root.replaceChildren();
+
+ async function save(button,status,run,next){
+  if(!current()||button.disabled)return;
+  setBusy(button,true,"저장 중…");
+  status.textContent="";
+  try{
+   const result=await run();
+   if(result.error)throw result.error;
+   if(current())await next(result.data);
+  }catch(error){if(current())status.textContent=error.message;}
+  finally{setBusy(button,false);}
+ }
+ if(admin){
+  const editor=el("details",null,"custom-record-card");
+  const form=makeForm("group-order-form","주문 열기");
+  const title=makeField("주문 제목","group-order-title","text","","예: 단체 유니폼 주문");
+  const description=makeTextArea("주문 안내 (선택)","group-order-description","","");
+  const options=makeTextArea("사이즈·옵션 (한 줄에 하나)","group-order-options","","예: M\nL\nXL");
+  const deadline=makeField("마감일","group-order-deadline","date",scheduleSurveyKoreaDate());
+  const status=el("p",null,"message");
+  status.setAttribute("role","status");
+  form.prepend(title,description,options,deadline,status);
+  form.addEventListener("submit",event=>{
+   event.preventDefault();
+   const deadlineValue=deadline.querySelector("input").value;
+   const titleValue=title.querySelector("input").value.trim();
+   const descriptionValue=description.querySelector("textarea").value.trim();
+   const values=options.querySelector("textarea").value.split(/\r?\n/).map(value=>value.trim()).filter(Boolean);
+   if(!titleValue||titleValue.length>120||descriptionValue.length>2000){status.textContent="제목은 120자, 안내는 2,000자까지 입력할 수 있습니다.";return;}
+   if(!deadlineValue||deadlineValue<scheduleSurveyKoreaDate()){status.textContent="오늘 이후의 마감일을 선택해 주세요.";return;}
+   if(!values.length||values.length>20||new Set(values).size!==values.length||values.some(value=>value.length>60)){
+    status.textContent="서로 다른 옵션을 1~20개 입력해 주세요. 옵션은 60자까지 입력할 수 있습니다.";return;
+   }
+   save(form.querySelector('[type="submit"]'),status,()=>supabase.from("organization_group_orders").insert({
+    organization_id:org.id,title:titleValue,description:descriptionValue,options:values,deadline:deadlineValue,created_by:userId
+   }).select("id").single(),data=>renderGroupOrders(data.id));
+  });
+  editor.append(el("summary","새 단체 주문 만들기"),form);
+  root.append(editor);
+ }
+ for(const order of orders){
+  const isClosed=()=>order.closed||order.deadline<scheduleSurveyKoreaDate();
+  const card=el("article",null,"notice-card");
+  card.append(el("h3",order.title),el("p",(isClosed()?"마감 · ":"신청 중 · ")+order.deadline+" (한국 시간)","muted"));
+  if(order.description)card.append(el("p",order.description));
+  const details=el("details");
+  const body=el("div");
+  details.append(el("summary",admin?"내 신청·전체 주문 집계":"내 신청 보기"),body);
+  card.append(details);
+  root.append(card);
+  const loadItems=()=>loadPagedRows(()=>{
+   const query=supabase.from("organization_group_order_items").select("user_id,option_index,quantity")
+    .eq("organization_id",org.id).eq("order_id",order.id);
+   return (admin?query:query.eq("user_id",userId)).order("option_index").order("user_id");
+  });
+  let loading=false;
+  async function loadDetail(){
+   if(loading||!current()||!details.open)return;
+   loading=true;
+   body.replaceChildren(el("p","신청 내역을 불러오는 중…","muted"));
+   try{
+    const items=await loadItems();
+    if(!current()||!details.open)return;
+    const status=el("p",null,"message");
+    status.setAttribute("role","status");
+    body.replaceChildren(status);
+    const mine=items.filter(item=>item.user_id===userId);
+    body.append(el("h4","내 신청"));
+    for(const item of mine){
+     const line=el("div",null,"module-tools");
+     line.append(el("span",order.options[item.option_index]+" · "+item.quantity+"개"));
+     if(!isClosed()){
+      const cancel=act("신청 취소","button-ghost",()=>{
+       if(!confirm("이 옵션의 신청을 취소할까요?"))return;
+       save(cancel,status,()=>supabase.from("organization_group_order_items").delete().eq("organization_id",org.id)
+        .eq("order_id",order.id).eq("user_id",userId).eq("option_index",item.option_index).select("option_index").single(),()=>renderGroupOrders(order.id));
+      });
+      line.append(cancel);
+     }
+     body.append(line);
+    }
+    if(!mine.length)body.append(el("p","신청 내역이 없습니다.","muted"));
+    if(!isClosed()){
+     const form=makeForm("group-order-item-"+order.id,"수량 저장");
+     const option=makeSelect("사이즈·옵션","group-order-option-"+order.id,order.options.map((name,index)=>[String(index),name]),"0");
+     const quantity=makeField("수량","group-order-count-"+order.id,"number","1","");
+     const optionInput=option.querySelector("select");
+     const quantityInput=quantity.querySelector("input");
+     quantityInput.min="1";
+     quantityInput.max="99";
+     const showQuantity=()=>{quantityInput.value=mine.find(item=>item.option_index===Number(optionInput.value))?.quantity||1;};
+     optionInput.addEventListener("change",showQuantity);
+     showQuantity();
+     form.prepend(option,quantity);
+     form.addEventListener("submit",event=>{
+      event.preventDefault();
+      const count=Number(quantityInput.value);
+      if(!Number.isInteger(count)||count<1||count>99){status.textContent="수량은 1~99개로 입력해 주세요.";return;}
+      save(form.querySelector('[type="submit"]'),status,()=>supabase.from("organization_group_order_items").upsert({
+       organization_id:org.id,order_id:order.id,user_id:userId,option_index:Number(optionInput.value),quantity:count
+      },{onConflict:"organization_id,order_id,user_id,option_index"}),()=>renderGroupOrders(order.id));
+     });
+     body.append(form);
+    }
+    if(admin){
+     const totals=groupOrderTotals(order.options,items);
+     const sums=order.options.map((name,index)=>[name,totals[index]]);
+     const total=totals.reduce((sum,value)=>sum+value,0);
+     body.append(el("h4","옵션별 집계 · 총 "+total+"개"));
+     const list=el("ul");
+     for(const [name,count] of sums)list.append(el("li",name+" · "+count+"개"));
+     body.append(list);
+     const actions=el("div",null,"module-tools");
+     actions.append(excelDownloadButton("주문 엑셀 다운로드",async()=>{
+      const [membership,latest]=await Promise.all([callMemberManager("list"),loadItems()]);
+      if(!current())return;
+      const names=new Map((membership.members||[]).map(member=>[member.user_id,member.full_name||member.email||"모임 회원"]));
+      const totals=groupOrderTotals(order.options,latest);
+      return downloadExcel("모모_단체주문_"+order.deadline+".xlsx",["참가자","사이즈·옵션","수량"],
+       latest.map(item=>[names.get(item.user_id)||"이름 확인 불가",order.options[item.option_index],item.quantity]),{
+        sheetName:"신청 내역",extraSheets:[{name:"옵션별 집계",rows:[["주문",order.title],["마감일",order.deadline],["사이즈·옵션","수량"],
+         ...order.options.map((name,index)=>[name,totals[index]]),["합계",totals.reduce((sum,value)=>sum+value,0)]]}]
+       });
+     },error=>{status.textContent=error;}));
+     if(!isClosed()){
+      const close=act("주문 마감","button-ghost",()=>{
+       if(!confirm("이 단체 주문의 신청을 마감할까요?"))return;
+       save(close,status,()=>supabase.from("organization_group_orders").update({closed:true})
+        .eq("organization_id",org.id).eq("id",order.id).select("id").single(),()=>renderGroupOrders(order.id));
+      });
+      actions.append(close);
+     }
+     body.append(actions);
+    }
+   }catch(error){if(current())body.replaceChildren(el("p",error.message,"message"));}
+   finally{loading=false;}
+  }
+  details.addEventListener("toggle",loadDetail);
+  if(order.id===openId)details.open=true;
+ }
+ if(!orders.length)root.append(el("p","등록된 단체 주문이 없습니다.","muted"));
 }
 
 async function renderPolls(){
