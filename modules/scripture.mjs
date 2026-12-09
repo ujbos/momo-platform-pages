@@ -24,7 +24,7 @@ const heartChinese=[
  "以無所得故，菩提薩埵依般若波羅蜜多故，心無罣礙。無罣礙故，無有恐怖，遠離顛倒夢想，究竟涅槃。",
  "三世諸佛，依般若波羅蜜多故，得阿耨多羅三藐三菩提。",
  "故知般若波羅蜜多，是大神咒，是大明咒，是無上咒，是無等等咒，能除一切苦，真實不虛。故說般若波羅蜜多咒，即說咒曰：",
- "揭帝揭帝，揭帝般羅揭帝，般羅僧揭帝，菩提僧莎訶。"
+ "揭諦 揭諦 波羅揭諦 波羅僧揭諦 菩提薩婆訶"
 ];
 const postLabels={study:"경전 공부",prayer:"기도 제목",vow:"발원문"};
 const readingTotal=bibleBooks.reduce((total,[,,count])=>total+count,0)+1+dhpRanges.length;
@@ -57,7 +57,7 @@ export function findScriptureReference(query){
   if(!compact.startsWith(label))continue;
   const reference=compact.slice(label.length).match(/^(\d+)?장?(?::(\d+)절?)?$/);
   if(!reference)continue;
-  const passage=scripturePassage("bible:"+code+":"+(Number(reference[1])||1));
+  const passage=scripturePassage("bible:"+code+":"+(reference[1]===undefined?1:Number(reference[1])));
   if(passage)return {key:passage.key,verse:Number(reference[2])||0};
  }
  return null;
