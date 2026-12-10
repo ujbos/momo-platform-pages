@@ -833,5 +833,12 @@ export function createCommunityModules({ $, el, act, makeForm, makeField, makeTe
   await openOperationRequests({...moduleContext,el,act,makeSelect,makeField,makeTextArea,money,accountNickname,moduleMsg,callMemberManager,supabase});
  }
 
- return {operation_requests:renderOperationRequests,class_passes:renderClassPasses,scripture:renderScripture,subgroups:renderSubgroups,activity_handover:renderActivityHandover,duty_roster:renderDutyRoster,volunteer_hours:renderVolunteerHours,study:renderStudy,welcome_guide:renderWelcomeGuide,member_care:renderMemberCare,resource_booking:renderResourceBooking};
+ async function renderCooking(){
+  const moduleContext=context("cooking");
+  const {openCooking}=await import("./cooking.mjs?v=20261210-cooking");
+  if(!moduleContext.current())return;
+  await openCooking({...moduleContext,el,act,makeField,makeTextArea,accountNickname,moduleMsg});
+ }
+
+ return {cooking:renderCooking,operation_requests:renderOperationRequests,class_passes:renderClassPasses,scripture:renderScripture,subgroups:renderSubgroups,activity_handover:renderActivityHandover,duty_roster:renderDutyRoster,volunteer_hours:renderVolunteerHours,study:renderStudy,welcome_guide:renderWelcomeGuide,member_care:renderMemberCare,resource_booking:renderResourceBooking};
 }
