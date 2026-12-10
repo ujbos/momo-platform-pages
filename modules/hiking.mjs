@@ -1,7 +1,7 @@
 const levels={easy:"초급",moderate:"중급",hard:"상급"};
 let leafletPromise;
 
-function loadLeaflet(){
+export function loadLeaflet(){
  if(!leafletPromise){
   leafletPromise=new Promise((resolve,reject)=>{
    const css=document.createElement("link"),script=document.createElement("script");

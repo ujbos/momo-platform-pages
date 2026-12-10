@@ -847,5 +847,12 @@ export function createCommunityModules({ $, el, act, makeForm, makeField, makeTe
   await openHiking({...moduleContext,el,act,makeSelect,makeField,makeTextArea,loadPagedRows,localToday,rosterName,moduleMsg});
  }
 
- return {hiking:renderHiking,cooking:renderCooking,operation_requests:renderOperationRequests,class_passes:renderClassPasses,scripture:renderScripture,subgroups:renderSubgroups,activity_handover:renderActivityHandover,duty_roster:renderDutyRoster,volunteer_hours:renderVolunteerHours,study:renderStudy,welcome_guide:renderWelcomeGuide,member_care:renderMemberCare,resource_booking:renderResourceBooking};
+ async function renderFishing(){
+  const moduleContext=context("fishing");
+  const {openFishing}=await import("./fishing.mjs?v=20261210-fishing");
+  if(!moduleContext.current())return;
+  await openFishing({...moduleContext,el,act,makeField,makeSelect,loadPagedRows,supabase,localToday,accountNickname,moduleMsg});
+ }
+
+ return {fishing:renderFishing,hiking:renderHiking,cooking:renderCooking,operation_requests:renderOperationRequests,class_passes:renderClassPasses,scripture:renderScripture,subgroups:renderSubgroups,activity_handover:renderActivityHandover,duty_roster:renderDutyRoster,volunteer_hours:renderVolunteerHours,study:renderStudy,welcome_guide:renderWelcomeGuide,member_care:renderMemberCare,resource_booking:renderResourceBooking};
 }
