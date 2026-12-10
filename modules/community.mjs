@@ -854,5 +854,57 @@ export function createCommunityModules({ $, el, act, makeForm, makeField, makeTe
   await openFishing({...moduleContext,el,act,makeField,makeSelect,loadPagedRows,supabase,localToday,accountNickname,moduleMsg});
  }
 
- return {fishing:renderFishing,hiking:renderHiking,cooking:renderCooking,operation_requests:renderOperationRequests,class_passes:renderClassPasses,scripture:renderScripture,subgroups:renderSubgroups,activity_handover:renderActivityHandover,duty_roster:renderDutyRoster,volunteer_hours:renderVolunteerHours,study:renderStudy,welcome_guide:renderWelcomeGuide,member_care:renderMemberCare,resource_booking:renderResourceBooking};
+ async function renderEquipmentShops(editId=""){
+  const {org,root,admin,current,table,read,save,editor}=context("equipment_shops");
+  const name="organization_equipment_shops";
+  loading(root,"구매처를");
+  const items=await read(name,"id,title,url","created_at");
+  if(!current())return;
+  root.replaceChildren();
+  function shopUrl(value){
+   const safe=safeExternalUrl(value);
+   if(!safe)return null;
+   const parsed=new URL(safe);
+   return parsed.hostname&&!parsed.username&&!parsed.password&&parsed.href.length<=2000?parsed:null;
+  }
+  const reload=id=>handle(renderEquipmentShops(id));
+  const edit=admin?items.find(row=>row.id===editId):null;
+  if(admin){
+   const title=makeField("사이트 이름","equipment-shop-name","text",edit?.title||"","예: 축구용품 전문점");
+   const link=makeField("구매 사이트 링크","equipment-shop-url","url",edit?.url||"","https://");
+   title.querySelector("input").maxLength=100;
+   link.querySelector("input").maxLength=2000;
+   const form=editor(edit?"구매처 수정":"구매처 등록","저장",[title,link],button=>{
+    const label=fieldValue(title),url=shopUrl(fieldValue(link));
+    if(!label||!url){moduleMsg("사이트 이름과 http 또는 https로 시작하는 주소를 입력해 주세요.");return;}
+    const payload={title:label,url:url.href};
+    save(button,()=>edit?table(name).update(payload).eq("organization_id",org.id).eq("id",edit.id).select("id").single():
+     table(name).insert({...payload,organization_id:org.id}),()=>renderEquipmentShops());
+   },!!edit);
+   if(edit)form.append(act("취소","button-ghost",()=>reload()));
+  }
+  for(const item of items){
+   const url=shopUrl(item.url);
+   const card=el("article",null,"notice-card");
+   if(url){
+    const link=el("a",item.title,"button button-ghost");
+    link.href=url.href;link.target="_blank";link.rel="noopener noreferrer";
+    link.setAttribute("aria-label",item.title+" (새 탭)");
+    card.append(link,el("p",url.hostname,"muted"));
+   }else card.append(el("h3",item.title),el("p","사이트 주소를 확인해 주세요.","muted"));
+   if(admin){
+    const actions=el("div",null,"module-tools");
+    const remove=act("삭제","button-danger",()=>{
+     if(confirm("이 구매처를 목록에서 삭제할까요?"))save(remove,()=>table(name).delete()
+      .eq("organization_id",org.id).eq("id",item.id).select("id").single(),()=>renderEquipmentShops());
+    });
+    actions.append(act("수정","button-ghost",()=>reload(item.id)),remove);
+    card.append(actions);
+   }
+   root.append(card);
+  }
+  if(!items.length)root.append(el("p","등록된 구매처가 없습니다.","muted"));
+ }
+
+ return {equipment_shops:renderEquipmentShops,fishing:renderFishing,hiking:renderHiking,cooking:renderCooking,operation_requests:renderOperationRequests,class_passes:renderClassPasses,scripture:renderScripture,subgroups:renderSubgroups,activity_handover:renderActivityHandover,duty_roster:renderDutyRoster,volunteer_hours:renderVolunteerHours,study:renderStudy,welcome_guide:renderWelcomeGuide,member_care:renderMemberCare,resource_booking:renderResourceBooking};
 }
