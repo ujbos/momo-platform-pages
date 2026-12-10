@@ -840,5 +840,12 @@ export function createCommunityModules({ $, el, act, makeForm, makeField, makeTe
   await openCooking({...moduleContext,el,act,makeField,makeTextArea,accountNickname,moduleMsg});
  }
 
- return {cooking:renderCooking,operation_requests:renderOperationRequests,class_passes:renderClassPasses,scripture:renderScripture,subgroups:renderSubgroups,activity_handover:renderActivityHandover,duty_roster:renderDutyRoster,volunteer_hours:renderVolunteerHours,study:renderStudy,welcome_guide:renderWelcomeGuide,member_care:renderMemberCare,resource_booking:renderResourceBooking};
+ async function renderHiking(){
+  const moduleContext=context("hiking");
+  const {openHiking}=await import("./hiking.mjs?v=20261210-hiking");
+  if(!moduleContext.current())return;
+  await openHiking({...moduleContext,el,act,makeSelect,makeField,makeTextArea,loadPagedRows,localToday,rosterName,moduleMsg});
+ }
+
+ return {hiking:renderHiking,cooking:renderCooking,operation_requests:renderOperationRequests,class_passes:renderClassPasses,scripture:renderScripture,subgroups:renderSubgroups,activity_handover:renderActivityHandover,duty_roster:renderDutyRoster,volunteer_hours:renderVolunteerHours,study:renderStudy,welcome_guide:renderWelcomeGuide,member_care:renderMemberCare,resource_booking:renderResourceBooking};
 }
