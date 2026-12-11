@@ -1206,3 +1206,16 @@ input,select,textarea{font-size:16px}
 .momo-ai-open{display:block;margin-top:8px;border-color:#c9a74b;background:#fff5d9}
 .momo-ai-controls{margin:0}.momo-ai-status:empty{display:none}.momo-ai-mic{flex-shrink:0;margin-bottom:8px}
 @media(max-height:540px){.momo-ai-shortcuts{display:flex;overflow:auto}.momo-ai-shortcut{flex-shrink:0}.momo-ai-mic{height:40px}}
+
+#dashboard-create-slot{display:contents}
+#empty-create-slot{margin-top:16px}
+.list-loading-label{color:#526078;font-size:.9rem;margin:6px 0}
+.list-skeleton,.list-loading-label,.list-empty-state{grid-column:1/-1}
+.list-skeleton{display:grid;gap:8px;width:100%}
+.list-skeleton-row{display:grid;gap:8px;padding:11px 12px;border:1px solid #e7ebf1;border-radius:12px;background:#fff}
+.list-skeleton-row span{display:block;height:10px;width:48%;border-radius:8px;background:#e7ebf1;animation:momo-list-loading 1.4s ease-in-out infinite alternate}
+.list-skeleton-row span+span{width:70%;height:7px}
+.list-empty-state{padding:10px 0;color:#526078}
+.list-empty-state p{margin:0 0 6px}
+@keyframes momo-list-loading{from{opacity:.55}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){.list-skeleton-row span{animation:none}}

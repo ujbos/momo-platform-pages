@@ -118,6 +118,39 @@ function showView(id) {
   if (directory && anchor) anchor.insertAdjacentElement("afterend", directory);
   directory?.classList.toggle("hidden", !["auth-view","dashboard-view"].includes(id));
 }
+const listRequests=new WeakMap();
+function startListLoad(host,label,{keep=false,valid=()=>true}={}){
+ const token={};listRequests.set(host,token);
+ host.setAttribute("aria-busy","true");
+ if(!keep){
+  const skeleton=el("div",null,"list-skeleton");
+  skeleton.setAttribute("aria-hidden","true");
+  for(let i=0;i<2;i++){
+   const row=el("div",null,"list-skeleton-row");
+   row.append(el("span"),el("span"));skeleton.append(row);
+  }
+  const loading=el("p",label,"list-loading-label");
+  loading.setAttribute("role","status");
+  host.replaceChildren(loading,skeleton);
+ }
+ const current=()=>listRequests.get(host)===token&&valid();
+ return {current,finish(){if(listRequests.get(host)===token){listRequests.delete(host);host.removeAttribute("aria-busy");}}};
+}
+function listLoadError(host,error,retry){
+ const state=el("div",null,"list-empty-state");
+ const status=el("p",null,"message");
+ status.textContent=error?.code==="LIST_TIMEOUT"?"응답이 지연되고 있습니다. 잠시 후 다시 시도해 주세요.":"목록을 불러오지 못했습니다.";
+ status.setAttribute("role","status");
+ state.append(status,act("다시 시도","button-ghost",retry));
+ host.replaceChildren(state);
+}
+function withListTimeout(query){
+ let timeout;
+ return Promise.race([query,new Promise((_,reject)=>{
+  timeout=setTimeout(()=>reject(Object.assign(new Error("응답 지연"),{code:"LIST_TIMEOUT"})),12000);
+ })]).finally(()=>clearTimeout(timeout));
+}
+
 function message(id, text, ok=false) { const el = $(id); el.textContent = text; el.style.color = ok ? "#31845c" : "#b34a3c"; }
 function toast(text) { const el = $("toast"); el.textContent = text; el.classList.add("show"); setTimeout(() => el.classList.remove("show"), 2600); }
 function setBusy(button, busy, label) {
@@ -291,18 +324,25 @@ async function processPendingPublicJoin() {
 }
 async function searchPublicOrganizations() {
   const host = $("public-org-results"), button = $("public-org-search-button");
-  setBusy(button, true, "검색 중…");
-  host.replaceChildren(el("p", "공개 모임을 검색하고 있습니다…", "muted"));
+  if(button.disabled)return;
+  const query=$("public-org-query").value.trim(),region=$("public-org-region").value.trim(),type=$("public-org-type").value;
+  const load=startListLoad(host,"공개 모임을 찾고 있습니다.");
+  setBusy(button,true,"검색 중…");
+  $("public-org-result-count").textContent="";
   try {
-    const { data, error } = await supabase.functions.invoke("momo-join-by-link", { body: {
-      action: "search_public", query: $("public-org-query").value.trim(), region: $("public-org-region").value.trim(), organization_type: $("public-org-type").value
-    }});
+    const {data,error}=await withListTimeout(supabase.functions.invoke("momo-join-by-link",{body:{
+      action:"search_public",query,region,organization_type:type
+    }}));
+    if(!load.current())return;
     if (error || data?.error) throw new Error(data?.error || error.message || "모임 검색에 실패했습니다.");
     host.replaceChildren();
     const items = data.organizations || [];
     if ($("public-org-sort").value === "popular") items.sort((a,b) => (b.member_count || 0) - (a.member_count || 0) || new Date(b.created_at)-new Date(a.created_at));
     $("public-org-result-count").textContent = "검색 결과 " + items.length + "개";
-    if (!items.length) { host.append(el("p", "검색된 공개 모임이 없습니다. 다른 검색어로 찾아보세요.", "muted")); return; }
+    if(!items.length){
+      host.append(el("p",query||region||type?"조건에 맞는 공개 모임이 없습니다. 검색어 또는 조건을 바꿔 보세요.":"등록된 공개 모임이 아직 없습니다.","list-empty-state"));
+      return;
+    }
     items.forEach(org => {
       const card = el("article", null, "public-org-card"), mark = el("span", org.name.slice(0,1), "org-logo");
       const info = el("div", null, "public-org-info");
@@ -344,12 +384,11 @@ async function searchPublicOrganizations() {
       });
       card.append(mark, info, detail, join); host.append(card);
     });
-  } catch(err) { host.replaceChildren(el("p", err.message || "모임 검색에 실패했습니다.", "message")); }
-  finally { setBusy(button, false); }
+  }catch(error){if(load.current())listLoadError(host,error,searchPublicOrganizations);}
+  finally{load.finish();setBusy(button,false);}
 }
 $("public-org-search-form").addEventListener("submit", event => { event.preventDefault(); searchPublicOrganizations(); });
 // 페이지를 새로 열 때는 공개 모임을 자동 검색하지 않습니다. 사용자가 검색 버튼을 눌렀을 때만 결과를 표시합니다.
-$("public-org-results")?.replaceChildren(el("p", "검색어 또는 조건을 선택한 뒤 ‘모임 검색’을 눌러주세요.", "muted"));
 $("public-org-result-count").textContent = "";
 async function processPendingInvite() {
   const token = sessionStorage.getItem("momo-invite-token");
@@ -368,9 +407,11 @@ async function processPendingInvite() {
 async function loadInviteLinks() {
   const host = $("membership-link-list");
   if (!host || !selectedOrg || !canManageOrg(selectedOrg)) return;
-  host.replaceChildren(el("p","초대 링크를 불러오는 중…","muted"));
+  const org=selectedOrg,viewer=currentUserId;
+  const load=startListLoad(host,"초대 링크를 확인하고 있습니다.",{valid:()=>selectedOrg?.id===org.id&&viewer===currentUserId});
   try {
-    const result = await callMemberManager("list_links");
+    const result=await withListTimeout(callMemberManager("list_links"));
+    if(!load.current())return;
     host.replaceChildren();
     if (!(result.links || []).length) {
       host.append(el("p","발급한 초대 링크가 없습니다.","muted"));
@@ -388,28 +429,30 @@ async function loadInviteLinks() {
       host.append(row);
     });
   } catch(err) {
-    host.replaceChildren(el("p","초대 링크 목록 오류: "+err.message,"message"));
-  }
+    if(load.current())listLoadError(host,err,loadInviteLinks);
+  }finally{load.finish();}
 }
 async function loadMembershipManagement() {
   if (!selectedOrg || !canManageOrg(selectedOrg)) return;
   const list = $("membership-list");
-  list.replaceChildren();
-  message("membership-message", "구성원 정보를 불러오는 중입니다.", true);
+  const org=selectedOrg,viewer=currentUserId;
+  const load=startListLoad(list,memberTerms("회원 정보를 확인하고 있습니다.",org),{valid:()=>selectedOrg?.id===org.id&&viewer===currentUserId});
+  message("membership-message","");
   try {
-    const [result]=await Promise.all([callMemberManager("list"),refreshNicknameDirectory(selectedOrg)]);
-    const members = result.members || [];
-    const { data: membershipRows, error: membershipError } = await supabase.from("organization_memberships")
-      .select("id,user_id,role,status").eq("organization_id", selectedOrg.id).eq("status", "active");
-    if (membershipError) throw membershipError;
-    const membershipByUser = new Map((membershipRows || []).map(item => [item.user_id, item]));
-    const { data: permissionProfiles, error: profileError } = await supabase.from("organization_member_permission_profiles")
-      .select("membership_id").eq("organization_id", selectedOrg.id);
-    if (profileError) throw profileError;
-    const configuredMembershipIds = new Set((permissionProfiles || []).map(item => item.membership_id));
-    const { data: permissionRows, error: permissionError } = await supabase.from("organization_member_module_permissions")
-      .select("membership_id,module_key,can_create,can_update,can_delete").eq("organization_id", selectedOrg.id);
-    if (permissionError) throw permissionError;
+    const [result,membershipResult,profileResult,permissionResult]=await withListTimeout(Promise.all([
+      callMemberManager("list"),
+      supabase.from("organization_memberships").select("id,user_id,role,status").eq("organization_id",org.id).eq("status","active"),
+      supabase.from("organization_member_permission_profiles").select("membership_id").eq("organization_id",org.id),
+      supabase.from("organization_member_module_permissions").select("membership_id,module_key,can_create,can_update,can_delete").eq("organization_id",org.id),
+      refreshNicknameDirectory(org)
+    ]));
+    if(!load.current())return;
+    for(const response of [membershipResult,profileResult,permissionResult])if(response.error)throw response.error;
+    const members=result.members||[];
+    const membershipByUser=new Map((membershipResult.data||[]).map(item=>[item.user_id,item]));
+    const configuredMembershipIds=new Set((profileResult.data||[]).map(item=>item.membership_id));
+    const permissionRows=permissionResult.data;
+    list.replaceChildren();
     const permissionMap = new Map();
     (permissionRows || []).forEach(item => {
       if (!permissionMap.has(item.membership_id)) permissionMap.set(item.membership_id, []);
@@ -419,7 +462,7 @@ async function loadMembershipManagement() {
     if (!members.length) {
       const empty = document.createElement("p");
       empty.className = "muted";
-      empty.textContent = "아직 가입된 회원이 없습니다.";
+      empty.textContent=memberTerms("아직 가입된 회원이 없습니다. 위의 초대 링크를 만들어 회원을 초대할 수 있습니다.",org);
       list.append(empty);
       return;
     }
@@ -627,8 +670,8 @@ async function loadMembershipManagement() {
       list.append(row);
     });
   } catch (err) {
-    message("membership-message", "회원 권한 목록을 불러오지 못했습니다: " + err.message);
-  }
+    if(load.current())listLoadError(list,err,loadMembershipManagement);
+  }finally{load.finish();}
 }
 $("members-permissions-btn").addEventListener("click", async () => {
   if (!selectedOrg || !canManageOrg(selectedOrg)) return;
@@ -644,8 +687,7 @@ $("members-permissions-btn").addEventListener("click", async () => {
   });
   message("membership-invite-message", "");
   $("membership-dialog").showModal();
-  await loadMembershipManagement();
-  await loadInviteLinks();
+  await Promise.all([loadMembershipManagement(),loadInviteLinks()]);
 });
 $("membership-link-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -786,6 +828,8 @@ $("nickname-form").addEventListener("submit",async event=>{
 function clearWorkspaceIdentity(){
  selectedOrg=null;
  currentUserId=null;
+ $("notification-inbox-list").removeAttribute("data-org-id");
+ $("notification-inbox-list").replaceChildren();
  currentNickname="";
  nicknameOrganization=null;
  organizationNicknames.clear();
@@ -814,24 +858,39 @@ async function loadWorkspace() {
    showNicknameDialog(true);
    return;
   }
-  await processPendingInvite();
-  await processPendingPublicJoin();
-  await supabase.functions.invoke("momo-manage-members", { body: { action: "accept_invites" } });
-  const { data, error } = await supabase.from("organization_memberships")
-    .select("organization_id, role, status, organizations(id,name,slug,logo_url,organization_type,is_public,description,region,brand_primary_color,brand_accent_color)")
-    .eq("user_id", user.id)
-    .in("status", ["active","pending"]);
-  if (error) {
-    showView("dashboard-view");
-    message("auth-message", "모임 정보를 불러오지 못했습니다: " + error.message);
-    return;
-  }
-  const rows = (data || []).filter(x => x.organizations);
+  const grid=$("org-grid");
+  const load=startListLoad(grid,"나의 모임을 확인하고 있습니다.",{valid:()=>currentUserId===user.id});
+  $("empty-state").classList.add("hidden");
+  $("dashboard-create-slot").append($("new-org-btn"));
+  $("pending-org-list").replaceChildren();
+  $("dashboard-notifications").classList.add("hidden");
+  $("dashboard-notification-list").replaceChildren();
+  showView("dashboard-view");
+  let rows;
+  try{
+   const {data,error}=await withListTimeout((async()=>{
+    await processPendingInvite();
+    if(!load.current())return {};
+    await processPendingPublicJoin();
+    if(!load.current())return {};
+    await supabase.functions.invoke("momo-manage-members",{body:{action:"accept_invites"}});
+    if(!load.current())return {};
+    return supabase.from("organization_memberships")
+     .select("organization_id, role, status, organizations(id,name,slug,logo_url,organization_type,is_public,description,region,brand_primary_color,brand_accent_color)")
+     .eq("user_id",user.id).in("status",["active","pending"]);
+   })());
+   if(!load.current())return;
+   if(error)throw error;
+   rows=(data||[]).filter(x=>x.organizations);
+  }catch(error){
+   if(load.current())listLoadError(grid,error,()=>loadWorkspace().catch(console.warn));
+   return;
+  }finally{load.finish();}
   memberships = rows.filter(x => x.status === "active").map(x => ({ ...x.organizations, role: x.role, membershipStatus: x.status }));
   pendingOrganizations = rows.filter(x => x.status === "pending").map(x => ({ ...x.organizations, role: x.role, membershipStatus: x.status }));
   renderOrganizations();
-  showView("dashboard-view");
-  await loadDashboardNotifications();
+  $("dashboard-notifications").classList.remove("hidden");
+  loadDashboardNotifications();
   const sharedRecord=sessionStorage.getItem("momo-shared-record");
   if(sharedRecord){
     sessionStorage.removeItem("momo-shared-record");
@@ -940,12 +999,20 @@ function openSocialShare(title,text,url,membersOnly=false){
 }
 
 async function loadDashboardNotifications(){
- const host=$("dashboard-notifications");if(!host||!currentUserId)return;
- try{const {data,error}=await supabase.from("organization_notifications").select("id,organization_id,title,created_at,read_at").eq("recipient_user_id",currentUserId).order("created_at",{ascending:false}).limit(50);
- if(error)throw error;const rows=data||[],unread=rows.filter(x=>!x.read_at);$("dashboard-notification-count").textContent=unread.length>99?"99+":String(unread.length);$("dashboard-notification-count").classList.toggle("hidden",!unread.length);
+ const section=$("dashboard-notifications"),host=$("dashboard-notification-list"),viewer=currentUserId;
+ if(!host||!viewer||section.classList.contains("hidden"))return;
+ const load=startListLoad(host,"알림을 확인하고 있습니다.",{keep:host.childElementCount>0,valid:()=>viewer===currentUserId});
+ try{const {data,error}=await withListTimeout(supabase.from("organization_notifications").select("id,organization_id,title,created_at,read_at").eq("recipient_user_id",viewer).order("created_at",{ascending:false}).limit(50));
+ if(!load.current())return;
+ if(error)throw error;const rows=(data||[]).filter(row=>memberships.some(org=>org.id===row.organization_id)),unread=rows.filter(x=>!x.read_at);$("dashboard-notification-count").textContent=unread.length>99?"99+":String(unread.length);$("dashboard-notification-count").classList.toggle("hidden",!unread.length);
  const list=$("dashboard-notification-list");list.replaceChildren();if(!rows.length)list.append(el("p","새로운 알림이 없습니다.","muted"));
- rows.slice(0,5).forEach(row=>{const org=memberships.find(x=>x.id===row.organization_id);if(!org)return;const b=el("button",null,"dashboard-notification-item"+(row.read_at?"":" is-unread")),copy=el("span",null,"dashboard-notification-copy");copy.append(el("strong",row.title),el("small",org.name+" · "+new Date(row.created_at).toLocaleString("ko-KR")));b.append(copy,el("span",row.read_at?"보기":"새 알림","dashboard-notification-state"));b.addEventListener("click",async()=>{await openOrganization(org);try{await loadOrganizationNotificationPreferences();await loadOrganizationNotifications();$("notification-inbox-dialog").showModal();}catch(e){toast("알림을 열지 못했습니다.");}});list.append(b);});
- }catch(error){host.classList.add("hidden");console.warn("홈 화면 알림 조회 실패:",error);}
+ rows.slice(0,5).forEach(row=>{const org=memberships.find(x=>x.id===row.organization_id);if(!org)return;const b=el("button",null,"dashboard-notification-item"+(row.read_at?"":" is-unread")),copy=el("span",null,"dashboard-notification-copy");copy.append(el("strong",row.title),el("small",org.name+" · "+new Date(row.created_at).toLocaleString("ko-KR")));b.append(copy,el("span",row.read_at?"보기":"새 알림","dashboard-notification-state"));b.addEventListener("click",async()=>{try{await openOrganization(org);if(selectedOrg?.id===org.id)$("notification-inbox-btn").click();}catch(e){toast("알림을 열지 못했습니다.");}});list.append(b);});
+ }catch(error){
+  if(load.current()){
+   $("dashboard-notification-count").classList.add("hidden");
+   listLoadError(host,error,loadDashboardNotifications);
+  }
+ }finally{load.finish();}
 }
 function renderOrganizations() {
   const grid = $("org-grid"); grid.replaceChildren();
@@ -958,7 +1025,9 @@ function renderOrganizations() {
       pendingHost.append(card);
     });
   }
-  $("empty-state").classList.toggle("hidden", memberships.length > 0 || pendingOrganizations.length > 0);
+  const isEmpty=!memberships.length&&!pendingOrganizations.length;
+  $("empty-state").classList.toggle("hidden",!isEmpty);
+  $(isEmpty?"empty-create-slot":"dashboard-create-slot").append($("new-org-btn"));
   memberships.forEach(org => {
     const card = document.createElement("button"); card.className = "org-card";
     const top = document.createElement("div"); top.className = "org-card-top";
@@ -1157,12 +1226,18 @@ async function loadOrganizationNotifications() {
   const badge = $("notification-inbox-count");
   const host = $("notification-inbox-list");
   if (!selectedOrg || !currentUserId || !button || !host) return;
+  const org=selectedOrg,viewer=currentUserId;
+  const keep=host.dataset.orgId===org.id&&host.childElementCount>0;
+  if(!keep)badge.classList.add("hidden");
+  host.dataset.orgId=org.id;
+  const load=startListLoad(host,"알림을 확인하고 있습니다.",{keep,valid:()=>selectedOrg?.id===org.id&&currentUserId===viewer});
   try {
-    const { data, error } = await supabase.from("organization_notifications")
+    const {data,error}=await withListTimeout(supabase.from("organization_notifications")
       .select("id,notification_type,title,body,target_id,created_at,read_at")
-      .eq("organization_id", selectedOrg.id).eq("recipient_user_id",currentUserId)
-      .order("created_at", { ascending:false }).limit(50);
-    if (error) throw error;
+      .eq("organization_id",org.id).eq("recipient_user_id",viewer)
+      .order("created_at",{ascending:false}).limit(50));
+    if(!load.current())return;
+    if(error)throw error;
     const rows = data || [];
     const unread = rows.filter(item => !item.read_at).length;
     badge.textContent = unread > 99 ? "99+" : String(unread);
@@ -1190,16 +1265,17 @@ async function loadOrganizationNotifications() {
       card.append(copy,actions);host.append(card);
     });
   } catch (error) {
-    host.replaceChildren(el("p","알림을 불러오지 못했습니다. 데이터베이스 migration 적용 여부와 권한을 확인해 주세요.","message"));
-    badge.classList.add("hidden");
-    console.warn("알림함 조회 실패:",error);
-  }
+    if(load.current()){
+      badge.classList.add("hidden");
+      listLoadError(host,error,loadOrganizationNotifications);
+    }
+  }finally{load.finish();}
 }
 $("notification-inbox-btn").addEventListener("click",async()=>{
   if (!selectedOrg) return;
   $("notification-inbox-dialog").showModal();
-  try { await loadOrganizationNotificationPreferences(); await loadOrganizationNotifications(); }
-  catch(error) { toast("알림 설정을 불러오지 못했습니다."); console.warn(error); }
+  loadOrganizationNotifications();
+  loadOrganizationNotificationPreferences().catch(error=>{toast("알림 설정을 불러오지 못했습니다.");console.warn(error);});
 });
 $("notification-pref-save").addEventListener("click",async()=>{
   const button=$("notification-pref-save");setBusy(button,true,"저장 중…");
