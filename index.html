@@ -8,7 +8,7 @@
   <title>모모 | 모두의 모임</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./momo-icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./styles.css?v=20261209-module-order">
+  <link rel="stylesheet" href="./styles.css?v=20261211-onboarding">
 </head>
 <body>
   <div class="app-shell">
@@ -228,16 +228,17 @@
   <div id="notification-inbox-list" class="notification-inbox-list" aria-live="polite"><p class="muted">알림을 불러오는 중…</p></div>
 </dialog>
 <dialog id="module-dialog" class="dialog module-dialog"><div class="dialog-head"><div><h2 id="module-title">모듈</h2></div><button type="button" id="module-close" class="close-btn" aria-label="닫기">×</button></div><p id="module-message" class="message" role="status"></p><div id="module-content"></div></dialog>  <section id="momo-ai" class="momo-ai hidden" aria-label="모모 AI 도우미">
-    <button id="momo-ai-toggle" class="momo-ai-toggle" type="button" aria-expanded="false">🤖 AI 도우미</button>
+    <button id="momo-ai-toggle" class="momo-ai-toggle" type="button" aria-expanded="false" aria-controls="momo-ai-panel">🤖 AI 도우미</button>
     <div id="momo-ai-panel" class="momo-ai-panel hidden">
-      <div class="momo-ai-head"><div><strong>모모 AI 도우미</strong><small>모모 사용법을 음성으로 물어보세요</small></div><button id="momo-ai-close" type="button" aria-label="닫기">×</button></div>
-      <div id="momo-ai-messages" class="momo-ai-messages" aria-live="polite"><div class="momo-ai-message bot">안녕하세요. 모모 사용법을 도와드릴게요. 아래 마이크를 누르고 말씀해 보세요.</div></div>
-      <div class="momo-ai-controls"><input id="momo-ai-input" type="text" placeholder="질문을 입력하세요" aria-label="AI 질문"><button id="momo-ai-send" type="button">전송</button></div>
-      <button id="momo-ai-mic" class="momo-ai-mic" type="button"><span aria-hidden="true">🎤</span> 말하기</button>
-      <p id="momo-ai-status" class="momo-ai-status" role="status">무료 음성 기능 · 브라우저 지원 필요</p>
+      <div class="momo-ai-head"><div><strong>모모 AI 도우미</strong><small>궁금한 기능을 누르거나 물어보세요</small></div><button id="momo-ai-close" type="button" aria-label="닫기">×</button></div>
+      <div id="momo-ai-shortcuts" class="momo-ai-shortcuts" role="group" aria-label="자주 묻는 질문"></div>
+      <div id="momo-ai-messages" class="momo-ai-messages" role="log" aria-label="모모 사용 안내" aria-live="polite"></div>
+      <form id="momo-ai-form" class="momo-ai-controls"><input id="momo-ai-input" type="text" placeholder="예: 낚시 모듈 어디 있어요?" maxlength="300" aria-label="도우미 질문"><button id="momo-ai-send" type="submit">질문</button></form>
+      <button id="momo-ai-mic" class="momo-ai-mic" type="button" aria-pressed="false"><span aria-hidden="true">🎤</span> 말하기</button>
+      <p id="momo-ai-status" class="momo-ai-status" role="status"></p>
     </div>
   </section>
   <div id="toast" class="toast" role="status"></div>
-  <script type="module" src="./app.js?v=20261210-equipment-shops"></script>
+  <script type="module" src="./app.js?v=20261211-onboarding"></script>
 </body>
 </html>

@@ -47,6 +47,8 @@ if (inviteQueryToken && /^[a-f0-9]{64}$/i.test(inviteQueryToken)) {
   history.replaceState({}, document.title, location.pathname + location.hash);
 }
 
+import {answerHelp,shortcuts as helpShortcuts} from "./modules/help.mjs?v=20261211-onboarding";
+
 const { moduleRegistry, moduleInfo, moduleCategories } = await import("./modules/registry.mjs?v=20261210-equipment-shops");
 const { modulePermissionCatalog, modulePermissionActions } = await import("./modules/permissions.mjs");
 const organizationTemplates = {
@@ -2024,7 +2026,7 @@ async function openModule(key){
   else if(key==="meetings")await renderMeetings();
   else if(key==="group_orders")await renderGroupOrders();
   else if(["duty_roster","volunteer_hours","study","welcome_guide","member_care","resource_booking","subgroups","activity_handover","scripture","class_passes","operation_requests","cooking","hiking","fishing","equipment_shops"].includes(key)){
-   const {createCommunityModules}=await import("./modules/community.mjs?v=20261210-equipment-shops");
+   const {createCommunityModules}=await import("./modules/community.mjs?v=20261211-onboarding");
    const modules=createCommunityModules({
     $,el,act,makeForm,makeField,makeTextArea,makeSelect,loadPagedRows,canManageOrg,
     getContext:()=>({org:selectedOrg,userId:currentUserId,activeModule}),
@@ -3403,110 +3405,133 @@ $("org-form").addEventListener("submit",async e=>{
  }catch(error){message("org-message",error.message||"모임을 만들지 못했습니다.");}finally{setBusy(button,false);}
 });
 
-/* 무료 모모 AI 도우미: 브라우저 음성 인식·음성 합성만 사용하며 외부 AI API 비용이 발생하지 않습니다. */
-const momoAi = {
-  recognition: null,
-  listening: false,
-  autoSpeak: false
-};
-function momoAiAnswer(question) {
-  const q = question.toLowerCase().replace(/\s+/g, "");
-  if (/모임만들기|새모임|단체만들기/.test(q)) return "나의 모임 화면에서 '새 모임 만들기'를 누르세요. 모임 이름만 입력하면 모임 주소는 자동으로 만들어집니다.";
-  if (/회원초대|회원추가|초대/.test(q)) return "모임 화면에 들어간 뒤 관리자 또는 소유자가 '회원 권한 관리'에서 회원 이메일과 권한을 선택해 초대할 수 있습니다.";
-  if (/권한|관리자|운영진/.test(q)) return "회원 권한 관리는 모임 소유자와 관리자만 사용할 수 있습니다. 소유자는 관리자·운영진·일반회원을 관리하고, 관리자는 운영진·일반회원을 관리할 수 있습니다.";
-  if (/단체명|대표사진|로고|사진변경/.test(q)) return "모임 화면의 '단체 설정'에서 단체명과 대표 사진을 변경할 수 있습니다. 이 기능은 소유자와 관리자에게 표시됩니다.";
-  if (/로그인|회원가입|비밀번호/.test(q)) return "첫 화면에서 이메일과 비밀번호로 회원가입하거나 로그인할 수 있습니다. 이메일 인증이 필요한 경우 인증을 완료한 뒤 로그인해 주세요.";
-  if (/회비|재정|출석|사진첩|공지|일정|자료실|회원관리/.test(q)) return "해당 메뉴는 모모에 준비 중인 모임 관리 기능입니다. 현재는 메뉴 구성 단계이며 실제 등록·수정·조회 기능은 순차적으로 연결할 예정입니다.";
-  if (/무료|비용|요금/.test(q)) return "현재 AI 도우미는 휴대전화나 컴퓨터의 브라우저 음성 기능을 사용합니다. 별도의 GPT 또는 Claude API 호출은 하지 않아 AI 사용료가 발생하지 않습니다.";
-  if (/안녕|도움|무엇/.test(q)) return "모모의 회원가입, 로그인, 모임 만들기, 회원 초대, 권한 관리, 단체 설정 방법을 안내할 수 있습니다. 아직 실제 모임 자료를 조회하거나 수정하지는 않습니다.";
-  return "현재 모모 AI 도우미는 모임 만들기, 회원 초대, 권한 관리, 로그인, 단체 설정 등 기본 사용법을 안내합니다. 실제 회원·회비·출석 자료 조회 기능은 각 관리 모듈이 연결된 다음 단계에서 추가하겠습니다.";
-}
-function momoAiAddMessage(text, who="bot") {
-  const list=$("momo-ai-messages");
-  const row=document.createElement("div");
-  row.className="momo-ai-message "+who;
-  const body=document.createElement("span");
-  body.textContent=text;
-  row.append(body);
-  if(who==="bot") {
-    const listen=document.createElement("button");
-    listen.type="button"; listen.className="momo-ai-listen"; listen.textContent="🔊 답변 듣기";
-    listen.addEventListener("click",()=>momoAiSpeak(text));
-    row.append(listen);
-  }
-  list.append(row); list.scrollTop=list.scrollHeight;
-}
-function momoAiSpeak(text) {
-  if(!("speechSynthesis" in window)) {
-    $("momo-ai-status").textContent="이 브라우저에서는 음성 재생을 지원하지 않습니다.";
-    return;
-  }
-  window.speechSynthesis.cancel();
-  const utterance=new SpeechSynthesisUtterance(text);
-  utterance.lang="ko-KR"; utterance.rate=1;
-  window.speechSynthesis.speak(utterance);
-}
-function momoAiSubmit(fromVoice=false) {
-  const input=$("momo-ai-input");
-  const question=input.value.trim();
-  if(!question) return;
-  momoAiAddMessage(question,"user");
-  input.value="";
-  const answer=momoAiAnswer(question);
-  momoAiAddMessage(answer,"bot");
-  if(fromVoice) momoAiSpeak(answer);
-}
-$("momo-ai-toggle").addEventListener("click",()=>{
-  const panel=$("momo-ai-panel");
-  const opening=panel.classList.contains("hidden");
-  panel.classList.toggle("hidden",!opening);
-  $("momo-ai-toggle").setAttribute("aria-expanded",String(opening));
-});
-$("momo-ai-close").addEventListener("click",()=>{
-  $("momo-ai-panel").classList.add("hidden");
-  $("momo-ai-toggle").setAttribute("aria-expanded","false");
-  if(momoAi.recognition && momoAi.listening) momoAi.recognition.stop();
-});
-$("momo-ai-send").addEventListener("click",()=>momoAiSubmit(false));
-$("momo-ai-input").addEventListener("keydown",e=>{if(e.key==="Enter")momoAiSubmit(false);});
-$("momo-ai-mic").addEventListener("click",()=>{
-  const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
-  if(!Recognition) {
-    $("momo-ai-status").textContent="음성 입력을 지원하지 않는 브라우저입니다. 삼성 인터넷 또는 Chrome 최신 버전을 이용하거나 직접 입력해 주세요.";
-    return;
-  }
-  if(momoAi.listening) {
-    momoAi.recognition?.stop();
-    return;
-  }
-  const recognition=new Recognition();
-  momoAi.recognition=recognition;
-  recognition.lang="ko-KR"; recognition.interimResults=false; recognition.maxAlternatives=1;
-  momoAi.autoSpeak=true; momoAi.listening=true;
-  $("momo-ai-mic").classList.add("recording");
-  $("momo-ai-mic").innerHTML="<span aria-hidden='true'>⏹</span> 듣는 중…";
-  $("momo-ai-status").textContent="말씀해 주세요. 말씀이 끝나면 자동으로 질문합니다.";
-  recognition.onresult=event=>{
-    const transcript=event.results?.[0]?.[0]?.transcript||"";
-    $("momo-ai-input").value=transcript;
-  };
-  recognition.onerror=event=>{
-    $("momo-ai-status").textContent=event.error==="not-allowed"?"마이크 권한을 허용해 주세요.":event.error==="no-speech"?"음성이 감지되지 않았습니다. 다시 눌러 말씀해 주세요.":"음성 입력에 문제가 생겼습니다. 직접 입력해 주세요.";
-  };
-  recognition.onend=()=>{
-    momoAi.listening=false;
-    $("momo-ai-mic").classList.remove("recording");
-    $("momo-ai-mic").innerHTML="<span aria-hidden='true'>🎤</span> 말하기";
-    if($("momo-ai-input").value.trim()) momoAiSubmit(true);
-    else $("momo-ai-status").textContent="음성 입력이 종료되었습니다. 다시 말하거나 직접 입력해 주세요.";
-  };
-  try { recognition.start(); }
-  catch { momoAi.listening=false; $("momo-ai-status").textContent="마이크를 시작하지 못했습니다. 잠시 후 다시 시도해 주세요."; }
-});
-function setMomoAiVisibility(visible) {
-  $("momo-ai").classList.toggle("hidden",!visible);
-}
+const momoAi={recognition:null,speaking:false};
+function momoAiStatus(text){$("momo-ai-status").textContent=text;}
 
+function stopMomoAiRecording(){
+ const recognition=momoAi.recognition;
+ momoAi.recognition=null;
+ if(recognition){recognition.onend=null;recognition.onerror=null;recognition.onresult=null;recognition.abort();}
+ const mic=$("momo-ai-mic");
+ mic.classList.remove("recording");
+ mic.textContent="🎤 말하기";
+ mic.setAttribute("aria-pressed","false");
+}
+function setMomoAiPanel(open,restoreFocus=false){
+ $("momo-ai-panel").classList.toggle("hidden",!open);
+ $("momo-ai-toggle").setAttribute("aria-expanded",String(open));
+ if(!open){
+  stopMomoAiRecording();
+  if(momoAi.speaking){window.speechSynthesis.cancel();momoAi.speaking=false;}
+  if(restoreFocus)$("momo-ai-toggle").focus();
+ }
+}
+function setMomoAiVisibility(visible){
+ $("momo-ai").classList.toggle("hidden",!visible);
+ if(!visible){
+  setMomoAiPanel(false);
+  $("momo-ai-messages").replaceChildren();
+  $("momo-ai-input").value="";
+  momoAiStatus("");
+ }
+}
+function momoAiSpeak(text){
+ if(!window.speechSynthesis||typeof SpeechSynthesisUtterance!=="function"){
+  momoAiStatus("이 브라우저에서는 답변 듣기를 사용할 수 없습니다.");return;
+ }
+ window.speechSynthesis.cancel();
+ const utterance=new SpeechSynthesisUtterance(text);
+ utterance.lang="ko-KR";
+ momoAi.speaking=true;
+ utterance.onend=()=>{momoAi.speaking=false;};
+ utterance.onerror=event=>{
+  momoAi.speaking=false;
+  if(!["canceled","interrupted"].includes(event.error))momoAiStatus("답변을 읽지 못했습니다. 화면의 안내를 확인해 주세요.");
+ };
+ window.speechSynthesis.speak(utterance);
+}
+function momoAiModuleCards(){
+ return Object.fromEntries([...$("module-grid").querySelectorAll("[data-module-key]")]
+  .map(card=>[card.dataset.moduleKey,card]));
+}
+function momoAiAction(answer){
+ const workspace=!$("workspace-view").classList.contains("hidden");
+ const dashboard=!$("dashboard-view").classList.contains("hidden");
+ const button=(label,target)=>({label,run:()=>{setMomoAiPanel(false);target.click();}});
+ if(answer.module){
+  const card=workspace?momoAiModuleCards()[answer.module]:null;
+  if(card)return {hint:"",button:button("‘"+(card.querySelector("h3")?.textContent||moduleInfo[answer.module][1])+"’ 열기",card)};
+  if(!workspace)return {hint:"‘나의 모임’에서 모임을 먼저 선택해 주세요."};
+  if(canConfigureModules(selectedOrg))return {hint:"이 모임에서 아직 사용하지 않는 관리항목입니다.",button:button("관리항목 설정 열기",$("module-settings-btn"))};
+  return {hint:"이 모임에서 아직 사용하지 않는 관리항목입니다. 모임 관리자에게 문의해 주세요."};
+ }
+ if(answer.action==="create"){
+  if(dashboard)return {button:button("새 모임 만들기",$("new-org-btn"))};
+  if(workspace)return {hint:"‘나의 모임’으로 돌아가 새 모임을 만들 수 있습니다.",button:button("나의 모임으로 이동",$("back-btn"))};
+ }
+ const options={invite:["회원 권한 관리","members-permissions-btn"],settings:["관리항목 설정","module-settings-btn"],org:["단체 설정","org-settings-btn"]};
+ if(options[answer.action]){
+  if(!workspace)return {hint:"‘나의 모임’에서 모임을 먼저 선택해 주세요."};
+  if(!canConfigureModules(selectedOrg))return {hint:"이 작업은 모임 소유자나 관리자가 할 수 있습니다."};
+  const [label,id]=options[answer.action];return {button:button(label+" 열기",$(id))};
+ }
+ return {};
+}
+function momoAiAddMessage(text,who,action){
+ const list=$("momo-ai-messages");
+ const row=el("div",null,"momo-ai-message "+who);
+ row.append(el("span",text));
+ if(action)row.append(act(action.label,"momo-ai-open",action.run));
+ if(who==="bot")row.append(act("🔊 답변 듣기","momo-ai-listen",()=>momoAiSpeak(text)));
+ list.append(row);
+ list.scrollTop=list.scrollHeight;
+}
+function momoAiSubmit(question,fromVoice=false){
+ const q=question.trim();if(!q)return;
+ const workspace=!$("workspace-view").classList.contains("hidden");
+ const labels=workspace?Object.fromEntries(Object.entries(momoAiModuleCards())
+  .map(([key,card])=>[key,card.querySelector("h3")?.textContent])):{};
+ const answer=answerHelp(q,moduleRegistry,labels);
+ const {hint,button}=momoAiAction(answer);
+ const response=[answer.text,hint].filter(Boolean).join(" ");
+ momoAiAddMessage(q,"user");
+ momoAiAddMessage(response,"bot",button);
+ momoAiStatus("");
+ if(fromVoice)momoAiSpeak(response);
+}
+const shortcuts=$("momo-ai-shortcuts");
+for(const [label,question] of helpShortcuts){
+ shortcuts.append(act(label,"momo-ai-shortcut",()=>momoAiSubmit(question)));
+}
+$("momo-ai-toggle").addEventListener("click",()=>setMomoAiPanel($("momo-ai-panel").classList.contains("hidden")));
+$("momo-ai-close").addEventListener("click",()=>setMomoAiPanel(false,true));
+$("momo-ai-panel").addEventListener("keydown",event=>{if(event.key==="Escape"){event.stopPropagation();setMomoAiPanel(false,true);}});
+$("momo-ai-form").addEventListener("submit",event=>{
+ event.preventDefault();const input=$("momo-ai-input");
+ momoAiSubmit(input.value);input.value="";
+});
+$("momo-ai-mic").addEventListener("click",()=>{
+ if(momoAi.recognition){stopMomoAiRecording();momoAiStatus("음성 입력을 취소했습니다.");return;}
+ const Recognition=window.SpeechRecognition||window.webkitSpeechRecognition;
+ if(!Recognition){momoAiStatus("이 브라우저에서는 음성 입력을 지원하지 않습니다. 질문 버튼이나 글로 입력해 주세요.");return;}
+ const recognition=new Recognition();
+ momoAi.recognition=recognition;
+ recognition.lang="ko-KR";recognition.interimResults=false;recognition.maxAlternatives=1;
+ const mic=$("momo-ai-mic");mic.classList.add("recording");mic.setAttribute("aria-pressed","true");mic.textContent="⏹ 듣는 중";
+ momoAiStatus("질문을 말씀해 주세요. 말이 끝나면 자동으로 답합니다.");
+ let transcript="",problem="";
+ recognition.onresult=event=>{transcript=event.results?.[0]?.[0]?.transcript?.trim()||"";};
+ recognition.onerror=event=>{problem=event.error==="not-allowed"?"마이크 사용 권한을 허용해 주세요.":event.error==="no-speech"?"음성이 들리지 않았습니다. 다시 말씀해 주세요.":"음성 입력에 문제가 생겼습니다. 질문 버튼이나 글로 입력해 주세요.";};
+ recognition.onend=()=>{
+  if(momoAi.recognition!==recognition)return;
+  momoAi.recognition=null;stopMomoAiRecording();
+  if(problem)momoAiStatus(problem);
+  else if(transcript)momoAiSubmit(transcript,true);
+  else momoAiStatus("질문이 들리지 않았습니다. 다시 말하거나 글로 입력해 주세요.");
+ };
+ try{recognition.start();}
+ catch{stopMomoAiRecording();momoAiStatus("마이크를 시작하지 못했습니다. 다시 시도해 주세요.");}
+});
 
 supabase.auth.onAuthStateChange((event,session)=>{
  if(session){

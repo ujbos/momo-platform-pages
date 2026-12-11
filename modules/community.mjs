@@ -849,7 +849,7 @@ export function createCommunityModules({ $, el, act, makeForm, makeField, makeTe
 
  async function renderFishing(){
   const moduleContext=context("fishing");
-  const {openFishing}=await import("./fishing.mjs?v=20261210-fishing");
+  const {openFishing}=await import("./fishing.mjs?v=20261211-onboarding");
   if(!moduleContext.current())return;
   await openFishing({...moduleContext,el,act,makeField,makeSelect,loadPagedRows,supabase,localToday,accountNickname,moduleMsg});
  }

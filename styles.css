@@ -1200,3 +1200,9 @@ input,select,textarea{font-size:16px}
 .module-order-row strong { overflow-wrap: anywhere; }
 .module-order-actions { display: inline-flex; flex-wrap: wrap; margin-inline-start: 6px; }
 .module-order-actions .button { min-height: 44px; padding: 6px 9px; }
+
+.momo-ai-shortcuts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;padding:8px 12px;border-bottom:1px solid #e7ebf1}
+.momo-ai-shortcut,.momo-ai-open{min-height:36px;padding:6px 9px;border:1px solid #d9e1ec;border-radius:8px;background:#fff;color:#17243a;font-size:14px;font-weight:700}
+.momo-ai-open{display:block;margin-top:8px;border-color:#c9a74b;background:#fff5d9}
+.momo-ai-controls{margin:0}.momo-ai-status:empty{display:none}.momo-ai-mic{flex-shrink:0;margin-bottom:8px}
+@media(max-height:540px){.momo-ai-shortcuts{display:flex;overflow:auto}.momo-ai-shortcut{flex-shrink:0}.momo-ai-mic{height:40px}}

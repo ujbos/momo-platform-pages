@@ -65,7 +65,10 @@ export async function openFishing(context,tab="trips",selected="",mode=""){
   const privacy=makeSelect("공개 범위","fish-point-privacy",[["private","나만 보기"],["shared","모임에 공개"]],saved?.shared?"shared":"private");
   const lat=makeField("위도","fish-point-lat","number",saved?.latitude??"","");
   const lng=makeField("경도","fish-point-lng","number",saved?.longitude??"","");
-  for(const field of [lat,lng])field.querySelector("input").step="any";
+  for(const [field,limit] of [[lat,85],[lng,180]]){
+   const input=field.querySelector("input");
+   input.step="any";input.min=String(-limit);input.max=String(limit);
+  }
   const map=el("div");
   const pick=act("지도에서 위치 선택","button-ghost",()=>pointPicker(map,(_,widget,pin)=>{
    if(value(lat)&&value(lng)){
