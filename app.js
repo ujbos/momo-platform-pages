@@ -112,11 +112,13 @@ function renderOrganizationModuleChoices(type){
 }
 
 function showView(id) {
-  views.forEach(v => $(v).classList.toggle("hidden", v !== id));
-  const directory = $("public-org-directory");
-  const anchor = id === "dashboard-view" ? $("dashboard-view") : id === "auth-view" ? $("auth-view") : null;
-  if (directory && anchor) anchor.insertAdjacentElement("afterend", directory);
-  directory?.classList.toggle("hidden", !["auth-view","dashboard-view"].includes(id));
+  for(const view of views){
+    const section=$(view);
+    section.hidden=view!==id;
+    section.classList.toggle("hidden",section.hidden);
+  }
+  $("public-org-directory").hidden=!["auth-view","dashboard-view"].includes(id);
+  $("startup-view").hidden=true;
 }
 const listRequests=new WeakMap();
 function startListLoad(host,label,{keep=false,valid=()=>true}={}){
@@ -166,17 +168,32 @@ function setOrgLogo(element, org) {
   element.replaceChildren();
   element.textContent = org.name.slice(0,1);
 }
-function setOrganizationPhoto(org) {
-  const banner = $("org-photo-banner");
-  const image = $("org-photo-banner-image");
-  if (!org?.logo_url) {
+function showOrganizationImage(wrapperId,imageId,url,alt){
+  const wrapper=$(wrapperId),previous=$(imageId),image=el("img");
+  wrapper.hidden=true;
+  image.id=imageId;
+  image.alt=alt;
+  previous.replaceWith(image);
+  if(!url)return;
+  image.addEventListener("load",()=>{
+    if($(imageId)===image&&image.naturalWidth>0)wrapper.hidden=false;
+  },{once:true});
+  image.addEventListener("error",()=>{
+    if($(imageId)!==image)return;
+    wrapper.hidden=true;
     image.removeAttribute("src");
-    banner.classList.add("hidden");
-    return;
-  }
-  image.src = org.logo_url;
-  image.alt = org.name + " 단체 대표 사진";
-  banner.classList.remove("hidden");
+  },{once:true});
+  image.src=url;
+}
+function setOrganizationPhoto(org){
+  showOrganizationImage("org-photo-banner","org-photo-banner-image",org?.logo_url,
+   org?.name?org.name+" 단체 대표 사진":"단체 대표 사진");
+}
+let settingsPreviewUrl=null;
+function setSettingsPhotoPreview(url,file){
+  if(settingsPreviewUrl)URL.revokeObjectURL(settingsPreviewUrl);
+  settingsPreviewUrl=file?URL.createObjectURL(file):null;
+  showOrganizationImage("settings-logo-preview-wrap","settings-logo-preview",settingsPreviewUrl||url,"단체 대표 사진 미리보기");
 }
 function getOrganizationPhotoPath(publicUrl) {
   try {
@@ -203,7 +220,7 @@ $("settings-photo-delete").addEventListener("click", async () => {
     selectedOrg = { ...selectedOrg, ...data };
     memberships = memberships.map(org => org.id === selectedOrg.id ? { ...org, ...data } : org);
     setOrganizationPhoto(selectedOrg);
-    $("settings-logo-preview-wrap").classList.add("hidden");
+    setSettingsPhotoPreview(null);
     button.classList.add("hidden");
     $("settings-logo").value = "";
     renderOrganizations();
@@ -221,14 +238,18 @@ $("settings-photo-delete").addEventListener("click", async () => {
 });
 $("settings-logo").addEventListener("change", () => {
   const file = $("settings-logo").files[0];
-  if (!file) return;
-  if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) {
-    message("settings-message", "PNG, JPG, WEBP 사진만 선택할 수 있습니다.");
-    $("settings-logo").value = "";
+  const savedUrl=selectedOrg?.logo_url;
+  if(!file||!["image/png","image/jpeg","image/webp"].includes(file.type)){
+    if(file){
+      message("settings-message","PNG, JPG, WEBP 사진만 선택할 수 있습니다.");
+      $("settings-logo").value="";
+    }
+    setSettingsPhotoPreview(savedUrl);
+    $("settings-photo-delete").classList.toggle("hidden",!savedUrl);
     return;
   }
-  $("settings-logo-preview-wrap").classList.remove("hidden");
-  $("settings-logo-preview").src = URL.createObjectURL(file);
+  message("settings-message","");
+  setSettingsPhotoPreview(null,file);
   $("settings-photo-delete").classList.add("hidden");
 });
 async function optimizeOrganizationImage(file) {
@@ -836,7 +857,10 @@ function clearWorkspaceIdentity(){
  $("user-label").textContent="";
  $("user-label").classList.add("hidden");
  $("logout-btn").classList.add("hidden");
- if($("nickname-dialog").open)$("nickname-dialog").close();
+ moduleDialogStack.length=0;
+ closingModuleDialog=null;
+ for(const dialog of document.querySelectorAll("dialog[open]"))dialog.close();
+ setOrganizationPhoto(null);
 }
 $("logout-btn").addEventListener("click",async()=>{
  const result=await supabase.auth.signOut();
@@ -1364,13 +1388,13 @@ $("org-settings-btn").addEventListener("click", () => {
   $("settings-description").value = selectedOrg.description || "";
   $("settings-region").value = selectedOrg.region || "";
   $("settings-is-public").checked = !!selectedOrg.is_public;
-  $("settings-logo-preview").src = selectedOrg.logo_url || "";
-  $("settings-logo-preview-wrap").classList.toggle("hidden", !selectedOrg.logo_url);
+  setSettingsPhotoPreview(selectedOrg.logo_url);
   $("settings-photo-delete").classList.toggle("hidden", !selectedOrg.logo_url);
   message("settings-message", "");
   $("settings-dialog").showModal();
 });
 $("settings-close").addEventListener("click", () => $("settings-dialog").close());
+$("settings-dialog").addEventListener("close",()=>{if(!$("settings-dialog").open)setSettingsPhotoPreview(null);});
 $("settings-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!selectedOrg || !canManageOrg(selectedOrg)) return message("settings-message", "단체 관리자만 변경할 수 있습니다.");
@@ -3619,9 +3643,17 @@ supabase.auth.onAuthStateChange((event,session)=>{
   showView("auth-view");
  }
 });
-const { data: { session } } = await supabase.auth.getSession();
-if (session) await loadWorkspace();
-else await loadInvitePreview();
+try{
+ const {data:{session}}=await supabase.auth.getSession();
+ if(session)await loadWorkspace();
+ else{
+  showView("auth-view");
+  await loadInvitePreview();
+ }
+}catch(error){
+ if(!$("startup-view").hidden)showView("auth-view");
+ console.warn("시작 화면을 열지 못했습니다.",error);
+}
 if ("serviceWorker" in navigator && window.isSecureContext) {
   navigator.serviceWorker.register("./sw.js", { scope:"./" })
     .catch(error => console.warn("모모 서비스 워커 등록 실패:",error));

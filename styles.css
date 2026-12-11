@@ -1219,3 +1219,5 @@ input,select,textarea{font-size:16px}
 .list-empty-state p{margin:0 0 6px}
 @keyframes momo-list-loading{from{opacity:.55}to{opacity:1}}
 @media(prefers-reduced-motion:reduce){.list-skeleton-row span{animation:none}}
+
+.startup-view{padding:40px 0;text-align:center;color:#526078}

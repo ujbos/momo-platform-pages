@@ -8,7 +8,8 @@
   <title>모모 | 모두의 모임</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./momo-icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./styles.css?v=20261211-loading-states">
+  <link rel="stylesheet" href="./styles.css?v=20261211-view-layout">
+  <style>[hidden], dialog:not([open]) { display: none !important; }</style>
 </head>
 <body>
   <div class="app-shell">
@@ -23,7 +24,9 @@
       </div>
     </header>
     <main>
-      <section id="auth-view" class="auth-layout">
+      <p id="startup-view" class="startup-view" role="status">모모를 여는 중입니다.</p>
+      <noscript><p>모모를 이용하려면 브라우저에서 JavaScript를 켜 주세요.</p></noscript>
+      <section id="auth-view" class="auth-layout hidden" hidden>
         <div class="hero">
           <h1>모임을 편하게,<br><em>관리는 쉽게.</em></h1>
           <p>필요한 기능만 골라, 우리 모임에 딱 맞게</p>
@@ -44,7 +47,7 @@
           <p class="fine-print">가입 후 이메일 인증이 필요한 경우, 인증을 완료한 뒤 로그인해 주세요.</p>
         </div>
       </section>
-      <section id="dashboard-view" class="hidden">
+      <section id="dashboard-view" class="hidden" hidden>
         <div class="welcome-row">
           <div><h1>나의 모임</h1><p class="muted">참여 중인 모임을 선택하거나 새 모임을 만들어 보세요.</p></div>
           <div id="dashboard-create-slot"><button id="new-org-btn" class="button button-primary" type="button">＋ 새 모임 만들기</button></div>
@@ -54,22 +57,8 @@
         <div id="empty-state" class="empty-state hidden"><div class="empty-icon">＋</div><h2>아직 등록된 모임이 없습니다</h2><p>첫 모임을 만들면 회원과 관리 기능을 설정할 수 있습니다.</p><div id="empty-create-slot"></div></div>
         <section id="dashboard-notifications" class="dashboard-notifications hidden" aria-label="최근 알림"><div class="dashboard-notifications-head"><h2>🔔 내 알림 <span id="dashboard-notification-count" class="notification-count hidden">0</span></h2><p>가입한 모든 모임의 최근 알림을 확인할 수 있습니다.</p></div><div id="dashboard-notification-list" class="dashboard-notification-list"></div></section>
       </section>
-      <section id="public-org-directory" class="public-org-directory" aria-label="공개 모임 찾기">
-        <div class="public-org-heading"><div><h2>모임 찾아보기</h2><p class="muted">공개로 등록된 모임을 검색하고 가입을 신청할 수 있습니다.</p></div></div>
-        <form id="public-org-search-form" class="public-org-search">
-          <label>모임 이름 검색<input id="public-org-query" type="search" maxlength="80" placeholder="예: 축구, 등산, 동창회"></label>
-          <label>활동 지역<input id="public-org-region" type="search" maxlength="80" placeholder="예: 구미, 서울 강남구"></label>
-          <label>모임 종류<select id="public-org-type"><option value="">전체 종류</option><option value="sports">스포츠·운동</option><option value="social">친목·동호회</option><option value="alumni">동창회·동문회</option><option value="religious">종교 모임</option><option value="school">학교·학부모</option><option value="volunteer">봉사단체</option><option value="company">회사·조직</option><option value="other">기타 모임</option></select></label>
-          <label>정렬<select id="public-org-sort"><option value="latest">최신 등록순</option><option value="popular">회원 많은 순</option></select></label>
-          <button id="public-org-search-button" class="button button-primary" type="submit">모임 검색</button>
-        </form>
-        <p id="public-org-message" class="message" role="status"></p>
-        <p id="public-org-result-count" class="public-org-result-count" aria-live="polite"></p>
-        <div id="public-org-results" class="public-org-results"><p class="list-empty-state">모임 검색을 누르면 공개 모임을 볼 수 있습니다. 검색어를 비워 두면 전체 공개 모임을 찾습니다.</p></div>
-      </section>
-
-      <section id="workspace-view" class="hidden">
-        <div id="org-photo-banner" class="org-photo-banner hidden" aria-label="단체 대표 사진">
+      <section id="workspace-view" class="hidden" hidden>
+        <div id="org-photo-banner" class="org-photo-banner" hidden aria-label="단체 대표 사진">
           <img id="org-photo-banner-image" alt="단체 대표 사진">
         </div>
         <div class="workspace-head">
@@ -91,6 +80,19 @@
         </div>
         <h2 class="workspace-module-heading">관리항목</h2>
         <div id="module-grid" class="module-grid"></div>
+      </section>
+      <section id="public-org-directory" class="public-org-directory" hidden aria-label="공개 모임 찾기">
+        <div class="public-org-heading"><div><h2>모임 찾아보기</h2><p class="muted">공개로 등록된 모임을 검색하고 가입을 신청할 수 있습니다.</p></div></div>
+        <form id="public-org-search-form" class="public-org-search">
+          <label>모임 이름 검색<input id="public-org-query" type="search" maxlength="80" placeholder="예: 축구, 등산, 동창회"></label>
+          <label>활동 지역<input id="public-org-region" type="search" maxlength="80" placeholder="예: 구미, 서울 강남구"></label>
+          <label>모임 종류<select id="public-org-type"><option value="">전체 종류</option><option value="sports">스포츠·운동</option><option value="social">친목·동호회</option><option value="alumni">동창회·동문회</option><option value="religious">종교 모임</option><option value="school">학교·학부모</option><option value="volunteer">봉사단체</option><option value="company">회사·조직</option><option value="other">기타 모임</option></select></label>
+          <label>정렬<select id="public-org-sort"><option value="latest">최신 등록순</option><option value="popular">회원 많은 순</option></select></label>
+          <button id="public-org-search-button" class="button button-primary" type="submit">모임 검색</button>
+        </form>
+        <p id="public-org-message" class="message" role="status"></p>
+        <p id="public-org-result-count" class="public-org-result-count" aria-live="polite"></p>
+        <div id="public-org-results" class="public-org-results"><p class="list-empty-state">모임 검색을 누르면 공개 모임을 볼 수 있습니다. 검색어를 비워 두면 전체 공개 모임을 찾습니다.</p></div>
       </section>
     </main>
     <footer>© MOMO · 모두의 모임 <span>모임을 편하게, 관리는 쉽게.</span></footer>
@@ -138,7 +140,7 @@
       <button id="create-org-submit" class="button button-primary full" type="submit">선택한 구성으로 모임 만들기</button>
     </form>
   </dialog>
-  <dialog id="settings-dialog" class="dialog"><form id="settings-form"><div class="dialog-head"><div><h2>단체 기본 설정</h2></div><button type="button" id="settings-close" class="close-btn" aria-label="닫기">×</button></div><label>단체명<input id="settings-name" maxlength="120" required placeholder="단체 이름"></label><label>모임 소개<textarea id="settings-description" maxlength="500" rows="3" placeholder="모임의 목적과 활동을 소개해 주세요."></textarea></label><label>활동 지역<input id="settings-region" maxlength="80" placeholder="예: 경북 구미시, 서울 강남구"></label><label class="org-visibility-choice"><input id="settings-is-public" type="checkbox"><span><strong>공개 모임</strong><small>공개 모임으로 설정하면 누구나 모모에서 검색할 수 있습니다.</small></span></label><label>단체 대표 사진 (선택)<input id="settings-logo" type="file" accept="image/png,image/jpeg,image/webp"></label><div id="settings-logo-preview-wrap" class="settings-photo-preview hidden"><img id="settings-logo-preview" alt="단체 대표 사진 미리보기"></div><div class="settings-photo-actions"><button id="settings-photo-delete" class="button button-danger hidden" type="button">현재 사진 삭제</button></div><p class="fine-print">새 사진을 선택하면 기존 사진이 교체됩니다. PNG, JPG, WEBP / 최대 10MB</p><p id="settings-message" class="message" role="status"></p><button id="settings-save" class="button button-primary full" type="submit">변경사항 저장</button></form></dialog>
+  <dialog id="settings-dialog" class="dialog"><form id="settings-form"><div class="dialog-head"><div><h2>단체 기본 설정</h2></div><button type="button" id="settings-close" class="close-btn" aria-label="닫기">×</button></div><label>단체명<input id="settings-name" maxlength="120" required placeholder="단체 이름"></label><label>모임 소개<textarea id="settings-description" maxlength="500" rows="3" placeholder="모임의 목적과 활동을 소개해 주세요."></textarea></label><label>활동 지역<input id="settings-region" maxlength="80" placeholder="예: 경북 구미시, 서울 강남구"></label><label class="org-visibility-choice"><input id="settings-is-public" type="checkbox"><span><strong>공개 모임</strong><small>공개 모임으로 설정하면 누구나 모모에서 검색할 수 있습니다.</small></span></label><label>단체 대표 사진 (선택)<input id="settings-logo" type="file" accept="image/png,image/jpeg,image/webp"></label><div id="settings-logo-preview-wrap" class="settings-photo-preview" hidden><img id="settings-logo-preview" alt="단체 대표 사진 미리보기"></div><div class="settings-photo-actions"><button id="settings-photo-delete" class="button button-danger hidden" type="button">현재 사진 삭제</button></div><p class="fine-print">새 사진을 선택하면 기존 사진이 교체됩니다. PNG, JPG, WEBP / 최대 10MB</p><p id="settings-message" class="message" role="status"></p><button id="settings-save" class="button button-primary full" type="submit">변경사항 저장</button></form></dialog>
   <dialog id="module-settings-dialog" class="dialog module-settings-dialog">
     <div class="dialog-head"><div><h2>모임 관리항목 설정</h2></div><button type="button" id="module-settings-close" class="close-btn" aria-label="닫기">×</button></div>
     <p class="fine-print">모듈 보관함에서 필요한 기능을 검색하고 체크한 뒤 적용하세요. 이 설정은 현재 모임에만 적용됩니다.</p>
@@ -239,6 +241,6 @@
     </div>
   </section>
   <div id="toast" class="toast" role="status"></div>
-  <script type="module" src="./app.js?v=20261211-loading-states"></script>
+  <script type="module" src="./app.js?v=20261211-view-layout"></script>
 </body>
 </html>
