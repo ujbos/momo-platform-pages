@@ -1221,3 +1221,9 @@ input,select,textarea{font-size:16px}
 @media(prefers-reduced-motion:reduce){.list-skeleton-row span{animation:none}}
 
 .startup-view{padding:40px 0;text-align:center;color:#526078}
+
+.landing-create{margin-top:14px}
+.landing-example{margin-top:16px;padding:12px 14px;border:1px solid #e2e7ef;border-radius:12px;background:#fff;max-width:420px}
+.landing-example strong{color:#17243a}.landing-example ul{padding-left:20px;margin:6px 0;color:#526078;font-size:14px}
+.service-links{display:flex;justify-content:center;gap:6px 14px;flex-wrap:wrap;margin-top:10px}
+.service-links button{border:0;padding:6px;background:transparent;color:inherit;font:inherit;text-decoration:underline;cursor:pointer}

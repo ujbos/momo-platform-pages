@@ -1170,7 +1170,7 @@ async function enableOrganizationPush(){
   if(!window.isSecureContext||!("serviceWorker" in navigator)||!("PushManager" in window)||!("Notification" in window))throw new Error("현재 브라우저는 웹 푸시를 지원하지 않습니다. 앱 내부 알림함은 계속 사용할 수 있습니다.");
   if(await Notification.requestPermission()!=="granted")throw new Error("브라우저 알림 권한을 허용해야 푸시 알림을 받을 수 있습니다.");
   const {data:config,error}=await supabase.functions.invoke("momo-join-by-link",{body:{action:"push_config"}});
-  if(error||!config?.public_key)throw new Error("푸시 서버 설정이 아직 완료되지 않았습니다. 앱 내부 알림함을 이용해 주세요.");
+  if(error||!config?.public_key)throw new Error("휴대폰 알림을 아직 사용할 수 없습니다. 모모 알림함을 이용해 주세요.");
   const reg=await navigator.serviceWorker.register("./sw.js",{scope:"./"});await navigator.serviceWorker.ready;
   let sub=await reg.pushManager.getSubscription();if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:urlBase64ToUint8Array(config.public_key)});
   const keys=sub.toJSON().keys||{};if(!keys.p256dh||!keys.auth)throw new Error("브라우저 구독 키를 확인하지 못했습니다.");
@@ -2356,7 +2356,7 @@ async function renderDues(){
  root.replaceChildren();
  const organizationId=selectedOrg.id;
  const people=await peopleList();
- const canSave=canOperate("dues","create") && canOperate("dues","update");
+ const canSave=canManageOrg(selectedOrg);
  const yearField=makeField("납부 연도","dues-year","number",new Date().getFullYear());
  const yearInput=yearField.querySelector("input");
  yearInput.min="1";
@@ -3633,7 +3633,46 @@ $("momo-ai-mic").addEventListener("click",()=>{
  catch{stopMomoAiRecording();momoAiStatus("마이크를 시작하지 못했습니다. 다시 시도해 주세요.");}
 });
 
+$("landing-create").addEventListener("click",()=>{
+ if(currentUserId){$("new-org-btn").click();return;}
+ setAuthMode("signup");
+ $("auth-form").scrollIntoView({block:"center"});
+});
+for(const type of ["privacy","terms"]){
+ $(type+"-open").addEventListener("click",()=>$(type+"-dialog").showModal());
+}
+$("withdrawal-open").addEventListener("click",async()=>{
+ const user=currentUserId,dialog=$("withdrawal-dialog"),button=$("withdrawal-submit");
+ if(!user)return;
+ button.disabled=true;
+ message("withdrawal-status","접수 내역을 확인하고 있습니다.");
+ dialog.showModal();
+ try{
+  const {data,error}=await withListTimeout(supabase.from("account_withdrawal_requests").select("requested_at").eq("user_id",user).maybeSingle());
+  if(!dialog.open||user!==currentUserId)return;
+  if(error)throw error;
+  message("withdrawal-status",data?"이미 탈퇴 요청이 접수되었습니다.":"",true);
+  button.disabled=!!data;
+ }catch{if(dialog.open&&user===currentUserId)message("withdrawal-status","접수 내역을 확인하지 못했습니다. 창을 닫고 다시 열어 주세요.");}
+});
+$("withdrawal-submit").addEventListener("click",async()=>{
+ const user=currentUserId,button=$("withdrawal-submit");
+ if(!user||button.disabled||!confirm("모모 계정 탈퇴를 요청할까요?"))return;
+ setBusy(button,true,"접수 중…");
+ try{
+  const {error}=await withListTimeout(supabase.from("account_withdrawal_requests").insert({user_id:user}));
+  if(user!==currentUserId)return;
+  if(error&&error.code!=="23505")throw error;
+  message("withdrawal-status","탈퇴 요청이 접수되었습니다.",true);
+  setBusy(button,false);button.disabled=true;
+ }catch{
+  if(user===currentUserId)message("withdrawal-status","접수 결과를 확인하지 못했습니다. 다시 시도해 주세요.");
+  setBusy(button,false);
+ }
+});
+
 supabase.auth.onAuthStateChange((event,session)=>{
+ $("withdrawal-open").hidden=!session;
  if(session){
   setMomoAiVisibility(true);
   if(event==="SIGNED_IN"&&session.user.id!==currentUserId)setTimeout(()=>loadWorkspace().catch(console.warn),0);

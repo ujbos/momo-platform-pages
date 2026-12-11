@@ -8,7 +8,7 @@
   <title>모모 | 모두의 모임</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./momo-icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./styles.css?v=20261211-view-layout">
+  <link rel="stylesheet" href="./styles.css?v=20261211-service-guide">
   <style>[hidden], dialog:not([open]) { display: none !important; }</style>
 </head>
 <body>
@@ -30,6 +30,9 @@
         <div class="hero">
           <h1>모임을 편하게,<br><em>관리는 쉽게.</em></h1>
           <p>필요한 기능만 골라, 우리 모임에 딱 맞게</p>
+          <p>모모는 출석·회비·일정 등 우리 모임에 필요한 기능을 골라 쓰는 모임앱입니다.</p>
+          <button id="landing-create" class="button button-primary landing-create" type="button">＋ 모임 만들기</button>
+          <div class="landing-example" aria-label="모임 화면 예시"><strong>축구 모임 화면 예시</strong><ul><li>일정 · 일요일 정기 운동</li><li>출석 · 참석자 체크</li><li>회비 · 납부 내역 확인</li></ul></div>
         </div>
         <div class="auth-card">
           <div class="tabs">
@@ -95,8 +98,30 @@
         <div id="public-org-results" class="public-org-results"><p class="list-empty-state">모임 검색을 누르면 공개 모임을 볼 수 있습니다. 검색어를 비워 두면 전체 공개 모임을 찾습니다.</p></div>
       </section>
     </main>
-    <footer>© MOMO · 모두의 모임 <span>모임을 편하게, 관리는 쉽게.</span></footer>
+    <footer>© MOMO · 모두의 모임 <span>모임을 편하게, 관리는 쉽게.</span><nav class="service-links" aria-label="서비스 안내"><button id="privacy-open" type="button">개인정보처리방침</button><button id="terms-open" type="button">이용약관</button><button id="withdrawal-open" type="button" hidden>회원 탈퇴</button></nav></footer>
   </div>
+  <dialog id="privacy-dialog" class="dialog" aria-labelledby="privacy-title">
+    <h2 id="privacy-title">개인정보처리방침 초안</h2>
+    <p>모모는 계정 로그인과 모임 참여를 위해 이메일, 별명, 모임 가입 상태를 처리합니다. 모임별로 사용하는 기능에 따라 명단, 출석, 회비 및 헌금 기록이나 첨부 파일이 저장될 수 있습니다.</p>
+    <p>공개 모임 찾기에는 공개 설정된 모임의 소개 정보가 표시됩니다. 회비와 헌금 기록은 모임 소속과 부여된 역할로 열람·관리 범위를 제한합니다.</p>
+    <p>웹 화면은 GitHub Pages에서 제공하며, 계정과 모임 자료는 Supabase를 사용해 처리합니다. 음성 도우미를 사용하면 브라우저의 음성 기능이 작동합니다.</p>
+    <p>로그인한 뒤 ‘회원 탈퇴’에서 요청을 접수할 수 있습니다. 운영자 연락처, 보유·파기 기간과 위탁·이전 관련 사항은 확인 후 확정합니다.</p>
+    <form method="dialog"><button class="button button-ghost">닫기</button></form>
+  </dialog>
+  <dialog id="terms-dialog" class="dialog" aria-labelledby="terms-title">
+    <h2 id="terms-title">이용약관 초안</h2>
+    <p>모모는 모임의 일정, 출석, 회비 등 운영을 돕습니다. 모임 운영진은 구성원의 가입과 권한을 관리합니다.</p>
+    <p>회원은 등록할 권한이 있는 자료만 올리고, 다른 회원의 개인정보를 동의 없이 공개하지 않습니다. 외부 구매 링크를 통해 사이트를 열면 그 사이트의 이용 조건이 적용됩니다.</p>
+    <p>로그인 후 ‘회원 탈퇴’ 메뉴에서 계정 탈퇴를 요청할 수 있습니다. 접수한 요청은 운영자가 모임 운영 권한과 관련 기록을 확인한 뒤 처리합니다.</p>
+    <form method="dialog"><button class="button button-ghost">닫기</button></form>
+  </dialog>
+  <dialog id="withdrawal-dialog" class="dialog" aria-labelledby="withdrawal-title">
+    <h2 id="withdrawal-title">회원 탈퇴 요청</h2>
+    <p>모모 계정 탈퇴를 운영자에게 요청합니다. 접수한 뒤 운영자가 모임 소유권과 보존이 필요한 기록을 확인하고 처리합니다.</p>
+    <p id="withdrawal-status" class="message" role="status"></p>
+    <button id="withdrawal-submit" class="button button-danger" type="button">탈퇴 요청 접수</button>
+    <form method="dialog"><button class="button button-ghost">닫기</button></form>
+  </dialog>
   <dialog id="nickname-dialog" class="dialog" aria-labelledby="nickname-heading">
     <h2 id="nickname-heading">별명 설정</h2>
     <p class="muted">모임 명단과 주문 내역에 표시할 별명을 정해 주세요.</p>
@@ -143,11 +168,11 @@
   <dialog id="settings-dialog" class="dialog"><form id="settings-form"><div class="dialog-head"><div><h2>단체 기본 설정</h2></div><button type="button" id="settings-close" class="close-btn" aria-label="닫기">×</button></div><label>단체명<input id="settings-name" maxlength="120" required placeholder="단체 이름"></label><label>모임 소개<textarea id="settings-description" maxlength="500" rows="3" placeholder="모임의 목적과 활동을 소개해 주세요."></textarea></label><label>활동 지역<input id="settings-region" maxlength="80" placeholder="예: 경북 구미시, 서울 강남구"></label><label class="org-visibility-choice"><input id="settings-is-public" type="checkbox"><span><strong>공개 모임</strong><small>공개 모임으로 설정하면 누구나 모모에서 검색할 수 있습니다.</small></span></label><label>단체 대표 사진 (선택)<input id="settings-logo" type="file" accept="image/png,image/jpeg,image/webp"></label><div id="settings-logo-preview-wrap" class="settings-photo-preview" hidden><img id="settings-logo-preview" alt="단체 대표 사진 미리보기"></div><div class="settings-photo-actions"><button id="settings-photo-delete" class="button button-danger hidden" type="button">현재 사진 삭제</button></div><p class="fine-print">새 사진을 선택하면 기존 사진이 교체됩니다. PNG, JPG, WEBP / 최대 10MB</p><p id="settings-message" class="message" role="status"></p><button id="settings-save" class="button button-primary full" type="submit">변경사항 저장</button></form></dialog>
   <dialog id="module-settings-dialog" class="dialog module-settings-dialog">
     <div class="dialog-head"><div><h2>모임 관리항목 설정</h2></div><button type="button" id="module-settings-close" class="close-btn" aria-label="닫기">×</button></div>
-    <p class="fine-print">모듈 보관함에서 필요한 기능을 검색하고 체크한 뒤 적용하세요. 이 설정은 현재 모임에만 적용됩니다.</p>
-    <section class="module-market-panel" aria-label="모듈 보관함">
-      <div class="module-market-heading"><strong>🔎 모듈 보관함</strong><span>필요한 기능을 찾아 추가하세요.</span></div>
+    <p class="fine-print">기능 추가에서 필요한 기능을 검색하고 체크한 뒤 적용하세요. 이 설정은 현재 모임에만 적용됩니다.</p>
+    <section class="module-market-panel" aria-label="기능 추가">
+      <div class="module-market-heading"><strong>🔎 기능 추가</strong><span>필요한 기능을 찾아 추가하세요.</span></div>
       <input id="module-market-search" class="module-market-search" type="search" placeholder="모듈 검색 (예: 출석, 대진표, 헌금)" aria-label="모듈 검색">
-      <p id="module-market-count" class="module-market-count" aria-live="polite"></p><p class="fine-print">설치·중지는 이 모임에만 적용되며 기존 자료는 보관됩니다. 모듈 코드는 검토 후 모모 앱 배포로 업데이트됩니다.</p>
+      <p id="module-market-count" class="module-market-count" aria-live="polite"></p><p class="fine-print">기능 켜기·끄기는 이 모임에만 적용되며 기존 자료는 보관됩니다. 새 버전이 있으면 여기서 업데이트할 수 있습니다.</p>
     </section>
     <section id="module-update-notice" class="module-update-notice" aria-live="polite" aria-label="모듈 업데이트 알림"></section>
     <details id="module-order-panel" class="custom-record-card">
@@ -222,7 +247,7 @@
     <label><input id="notification-pref-schedule" type="checkbox" checked> 일정 변경</label>
     <label><input id="notification-pref-dues" type="checkbox" checked> 회비 안내</label>
     <label><input id="notification-pref-push" type="checkbox"> 이 기기에서 푸시 알림 받기</label>
-    <p class="fine-print">푸시 알림은 브라우저 권한과 서버 설정이 필요합니다. 지원되지 않는 브라우저에서는 앱 내부 알림함을 이용할 수 있습니다.</p>
+    <p class="fine-print">휴대폰 알림을 받으려면 브라우저에서 알림을 허용해 주세요. 모모 알림함에서도 알림을 확인할 수 있습니다.</p>
     <label><input id="notification-pref-join_request" type="checkbox" checked> 가입 신청 (관리자 전용)</label>
     <button id="notification-pref-save" type="button" class="button button-ghost">알림 설정 저장</button>
   </section>
@@ -241,6 +266,6 @@
     </div>
   </section>
   <div id="toast" class="toast" role="status"></div>
-  <script type="module" src="./app.js?v=20261211-view-layout"></script>
+  <script type="module" src="./app.js?v=20261211-service-guide"></script>
 </body>
 </html>
