@@ -62,6 +62,7 @@ const organizationTemplates = {
  other:{base:["members","notices"],extra:["schedule","attendance","dues","finance","photos","resources","meals","tournament","offerings"]}
 };
 function selectedOrganizationType(){return document.querySelector('input[name="organization-type"]:checked')?.value||"sports";}
+const organizationModuleChoices=new Map();
 function renderOrganizationModuleChoices(type){
  const host=$("org-module-options");if(!host)return;host.replaceChildren();
  const t=organizationTemplates[type]||organizationTemplates.other;
@@ -82,8 +83,8 @@ function renderOrganizationModuleChoices(type){
   group.keys.forEach(key=>{
    const info=moduleInfo[key],label=el("label",null,"org-module-choice");
    const input=el("input");input.type="checkbox";input.value=key;
-   input.checked=base.has(key)||key==="members";input.disabled=key==="members";
-   input.addEventListener("change",updateSummary);
+   input.checked=key==="members"||(organizationModuleChoices.get(key)??base.has(key));input.disabled=key==="members";
+   input.addEventListener("change",()=>{organizationModuleChoices.set(key,input.checked);updateSummary();});
    const copy=el("span",null,"org-module-choice-copy");
    copy.append(el("strong",memberTerms(info[1],{organization_type:type})),el("small",memberTerms(info[2],{organization_type:type})));
    label.append(input,el("span",info[0],"org-module-choice-icon"),copy,el("em",base.has(key)?"기본":"추가"));
@@ -779,25 +780,31 @@ document.querySelectorAll(".tab").forEach(t => t.addEventListener("click", () =>
 
 $("auth-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const button = $("auth-submit"); setBusy(button, true);
-  message("auth-message", "");
+  const button=$("auth-submit");
+  if(button.disabled)return;
+  const mode=authMode;
+  setBusy(button,true,mode==="signup"?"가입 중…":"로그인 중…");
+  message("auth-message","");
   const email = $("email").value.trim();
   const password = $("password").value;
   const nickname=cleanNickname($("signup-nickname").value);
   try {
-    if(authMode==="signup"&&!nickname){
+    if(mode==="signup"&&!nickname){
      message("auth-message","별명은 이메일 주소를 제외한 2~24자로 입력해 주세요.");
      return;
     }
-    const result = authMode === "login"
+    const result = mode === "login"
       ? await supabase.auth.signInWithPassword({ email, password })
       : await supabase.auth.signUp({ email, password, options:{data:{nickname}} });
     if (result.error) {
-      message("auth-message", result.error.message);
+      const hints={invalid_credentials:"이메일 또는 비밀번호를 확인해 주세요.",email_not_confirmed:"가입한 이메일에서 인증을 완료해 주세요.",user_already_exists:"이미 가입한 이메일입니다. 로그인으로 전환해 주세요.",weak_password:"비밀번호를 8자 이상으로 다시 입력해 주세요.",over_email_send_rate_limit:"인증 이메일 요청이 많습니다. 잠시 후 다시 시도해 주세요."};
+      message("auth-message",hints[result.error.code]||"처리하지 못했습니다. 입력한 내용을 확인한 뒤 다시 시도해 주세요.");
       return;
     }
-    if (authMode === "signup" && !result.data.session) {
-      message("auth-message", "가입 요청이 접수되었습니다. 이메일 인증 후 로그인해 주세요.", true);
+    if (mode === "signup" && !result.data.session) {
+      setAuthMode("login");
+      $("password").value="";
+      message("auth-message","가입 요청을 받았습니다. 이메일에서 인증한 뒤 로그인해 주세요.",true);
       return;
     }
     await loadWorkspace();
@@ -805,7 +812,8 @@ $("auth-form").addEventListener("submit", async (e) => {
     console.error("인증 처리 오류:", err);
     message("auth-message", "로그인 처리 중 연결 오류가 발생했습니다. 인터넷 연결을 확인한 뒤 다시 시도해 주세요.");
   } finally {
-    setBusy(button, false);
+    setBusy(button,false);
+    button.textContent=authMode==="signup"?"회원가입":"로그인";
   }
 });
 
@@ -927,8 +935,9 @@ async function loadWorkspace() {
     const notificationId = sessionStorage.getItem("momo-push-notification");
     sessionStorage.removeItem("momo-push-org");
     sessionStorage.removeItem("momo-push-notification");
-    if (organization) await openPushNotification(organization, notificationId);
+    if(organization){await openPushNotification(organization,notificationId);return;}
   }
+  if(takeCreateIntent())$("new-org-btn").click();
 }
 
 function isShareId(value){
@@ -3484,6 +3493,8 @@ async function renderAttendance(){
 
 $("back-btn").addEventListener("click",()=>showView("dashboard-view"));
 $("new-org-btn").addEventListener("click",()=>{
+ if($("org-dialog").open)return;
+ organizationModuleChoices.clear();
  $("org-form").reset();message("org-message","");
  const first=document.querySelector('input[name="organization-type"][value="sports"]');if(first)first.checked=true;
  renderOrganizationModuleChoices("sports");$("org-dialog").showModal();
@@ -3491,7 +3502,9 @@ $("new-org-btn").addEventListener("click",()=>{
 $("org-type-grid").addEventListener("change",e=>{if(e.target.name==="organization-type")renderOrganizationModuleChoices(e.target.value);});
 $("close-dialog").addEventListener("click",()=>$("org-dialog").close());
 $("org-form").addEventListener("submit",async e=>{
- e.preventDefault();const button=$("create-org-submit");setBusy(button,true,"모임 만드는 중…");message("org-message","");
+ e.preventDefault();const button=$("create-org-submit");
+ if(button.disabled)return;
+ setBusy(button,true,"모임 만드는 중…");message("org-message","");
  try{
   const {data:{session}}=await supabase.auth.getSession();if(!session)throw new Error("로그인 후 다시 시도해 주세요.");
   const enabledModules=[...$("org-module-options").querySelectorAll('input[type="checkbox"]:checked')].map(x=>x.value);
@@ -3633,9 +3646,23 @@ $("momo-ai-mic").addEventListener("click",()=>{
  catch{stopMomoAiRecording();momoAiStatus("마이크를 시작하지 못했습니다. 다시 시도해 주세요.");}
 });
 
+const createIntentKey="momo-create-after-sign-in";
+function takeCreateIntent(){
+ try{
+  const timestamp=Number(localStorage.getItem(createIntentKey));
+  localStorage.removeItem(createIntentKey);
+  const age=Date.now()-timestamp;
+  return timestamp>0&&age>=0&&age<86400000;
+ }catch{return false;}
+}
 $("landing-create").addEventListener("click",()=>{
- if(currentUserId){$("new-org-btn").click();return;}
+ if(currentUserId){
+  if(!$("nickname-dialog").open)showNicknameDialog(true);
+  return;
+ }
+ try{localStorage.setItem(createIntentKey,String(Date.now()));}catch{}
  setAuthMode("signup");
+ message("auth-message","가입하거나 로그인하면 모임 만들기로 이어집니다.",true);
  $("auth-form").scrollIntoView({block:"center"});
 });
 for(const type of ["privacy","terms"]){
@@ -3675,7 +3702,8 @@ supabase.auth.onAuthStateChange((event,session)=>{
  $("withdrawal-open").hidden=!session;
  if(session){
   setMomoAiVisibility(true);
-  if(event==="SIGNED_IN"&&session.user.id!==currentUserId)setTimeout(()=>loadWorkspace().catch(console.warn),0);
+  if(event==="SIGNED_IN"&&session.user.id!==currentUserId&&!$("auth-submit").disabled)
+   setTimeout(()=>{if(session.user.id!==currentUserId&&!$("auth-submit").disabled)loadWorkspace().catch(console.warn);},0);
  }else{
   setMomoAiVisibility(false);
   clearWorkspaceIdentity();
