@@ -1227,3 +1227,8 @@ input,select,textarea{font-size:16px}
 .landing-example strong{color:#17243a}.landing-example ul{padding-left:20px;margin:6px 0;color:#526078;font-size:14px}
 .service-links{display:flex;justify-content:center;gap:6px 14px;flex-wrap:wrap;margin-top:10px}
 .service-links button{border:0;padding:6px;background:transparent;color:inherit;font:inherit;text-decoration:underline;cursor:pointer}
+
+.workspace-getting-started{margin:12px 0;padding:13px 16px;border:1px solid #dfe6f0;border-radius:12px;background:#fff}
+.workspace-getting-started summary{font-weight:800;cursor:pointer;color:#17243a}
+.workspace-start-actions{display:flex;flex-wrap:wrap;gap:8px;padding-top:12px}
+#membership-link-error:empty{display:none}

@@ -8,7 +8,7 @@
   <title>모모 | 모두의 모임</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./momo-icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./styles.css?v=20261211-service-guide">
+  <link rel="stylesheet" href="./styles.css?v=20261213-group-setup">
   <style>[hidden], dialog:not([open]) { display: none !important; }</style>
 </head>
 <body>
@@ -81,6 +81,14 @@
             </div>
           </details>
         </div>
+        <details id="workspace-getting-started" class="workspace-getting-started" hidden>
+          <summary>우리 모임 시작하기</summary>
+          <div class="workspace-start-actions">
+            <button id="setup-invite" class="button button-primary" type="button">초대 링크 만들기</button>
+            <button id="setup-features" class="button button-ghost" type="button">기능 추가</button>
+            <button id="setup-info" class="button button-ghost" type="button">모임 소개·사진 설정</button>
+          </div>
+        </details>
         <h2 class="workspace-module-heading">관리항목</h2>
         <div id="module-grid" class="module-grid"></div>
       </section>
@@ -218,6 +226,7 @@
         <label>최대 사용 횟수<select id="membership-link-uses"><option value="1">1명</option><option value="10">10명</option><option value="50" selected>50명</option><option value="100">100명</option></select></label>
         <button id="membership-link-create" class="button button-primary" type="submit">초대 링크 생성</button>
       </form>
+      <p id="membership-link-error" class="message" role="status"></p>
       <div id="membership-link-result" class="membership-link-result hidden">
         <label>생성된 초대 링크<input id="membership-link-url" type="text" readonly></label>
         <div class="membership-share-actions">
@@ -266,6 +275,6 @@
     </div>
   </section>
   <div id="toast" class="toast" role="status"></div>
-  <script type="module" src="./app.js?v=20261212-first-group"></script>
+  <script type="module" src="./app.js?v=20261213-group-setup"></script>
 </body>
 </html>

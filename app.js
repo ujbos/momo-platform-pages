@@ -469,7 +469,7 @@ async function loadMembershipManagement() {
       refreshNicknameDirectory(org)
     ]));
     if(!load.current())return;
-    for(const response of [membershipResult,profileResult,permissionResult])if(response.error)throw response.error;
+    const permissionDetailsAvailable=[membershipResult,profileResult,permissionResult].every(response=>!response.error);
     const members=result.members||[];
     const membershipByUser=new Map((membershipResult.data||[]).map(item=>[item.user_id,item]));
     const configuredMembershipIds=new Set((profileResult.data||[]).map(item=>item.membership_id));
@@ -480,7 +480,7 @@ async function loadMembershipManagement() {
       if (!permissionMap.has(item.membership_id)) permissionMap.set(item.membership_id, []);
       permissionMap.get(item.membership_id).push(item);
     });
-    $("membership-message").textContent = "";
+    $("membership-message").textContent=permissionDetailsAvailable?"":"세부 권한 설정을 불러오지 못했습니다. 회원 목록과 초대는 사용할 수 있습니다.";
     if (!members.length) {
       const empty = document.createElement("p");
       empty.className = "muted";
@@ -571,7 +571,7 @@ async function loadMembershipManagement() {
 
       let permissionEditor = null;
       const activeMembership = membershipByUser.get(member.user_id);
-      if (member.role === "manager" && canEditTarget && activeMembership) {
+      if (permissionDetailsAvailable && member.role === "manager" && canEditTarget && activeMembership) {
         permissionEditor = document.createElement("details");
         permissionEditor.className = "manager-module-permissions";
         const permissionSummary = document.createElement("summary");
@@ -695,8 +695,16 @@ async function loadMembershipManagement() {
     if(load.current())listLoadError(list,err,loadMembershipManagement);
   }finally{load.finish();}
 }
+let inviteDialogVersion=0;
 $("members-permissions-btn").addEventListener("click", async () => {
   if (!selectedOrg || !canManageOrg(selectedOrg)) return;
+  inviteDialogVersion++;
+  if($("membership-link-create").disabled)setBusy($("membership-link-create"),false);
+  $("membership-link-url").value="";
+  $("membership-link-result").classList.add("hidden");
+  $("membership-link-sms").removeAttribute("href");
+  message("membership-link-error","");
+  message("membership-link-result-message","");
   $("membership-invite-form").reset();
   $("membership-invite-role").replaceChildren();
   const roles = selectedOrg.role === "owner"
@@ -714,21 +722,25 @@ $("members-permissions-btn").addEventListener("click", async () => {
 $("membership-link-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!selectedOrg || !canManageOrg(selectedOrg)) return;
-  const button = $("membership-link-create");
+  const button=$("membership-link-create"),org=selectedOrg,version=inviteDialogVersion;
+  if(button.disabled)return;
+  const current=()=>selectedOrg?.id===org.id&&version===inviteDialogVersion&&$("membership-dialog").open;
+  message("membership-link-error","");
   setBusy(button,true,"생성 중…");
   try {
     const result = await callMemberManager("create_link", {
       expiry_days:Number($("membership-link-expiry").value),
       max_uses:Number($("membership-link-uses").value)
     });
+    if(!current())return;
     $("membership-link-url").value = result.link;
     $("membership-link-result").classList.remove("hidden");
     $("membership-link-sms").href = "sms:?body=" + encodeURIComponent(selectedOrg.name + " 모임에 초대합니다. 아래 링크에서 가입 신청해 주세요. " + result.link);
     message("membership-link-result-message","유효기간 "+new Date(result.expires_at).toLocaleDateString("ko-KR")+" · 최대 "+result.max_uses+"명 사용",true);
     await loadInviteLinks();
   } catch(err) {
-    message("membership-link-result-message",err.message);
-  } finally { setBusy(button,false); }
+    if(current())message("membership-link-error",err.message||"초대 링크를 만들지 못했습니다.");
+  } finally { if(version===inviteDialogVersion)setBusy(button,false); }
 });
 $("membership-link-copy").addEventListener("click",async()=>{
   const value=$("membership-link-url").value;
@@ -1362,7 +1374,10 @@ $("pending-join-alert").addEventListener("click", () => {
   if (selectedOrg && canManageOrg(selectedOrg)) $("members-permissions-btn").click();
 });
 
-async function openOrganization(org){
+async function openOrganization(org,{showSetup=false}={}){
+ const setup=$("workspace-getting-started");
+ setup.hidden=!canManageOrg(org);
+ setup.open=showSetup&&!setup.hidden;
  $("notification-inbox-btn").classList.remove("hidden");
  selectedOrg=org;$("workspace-name").textContent=org.name;setOrgLogo($("workspace-logo"),org);setOrganizationPhoto(org);
  $("workspace-role").textContent=memberTerms(({owner:"소유자",admin:"관리자",manager:"운영진",member:"회원"})[org.role]||"회원",org);
@@ -1388,6 +1403,12 @@ async function openOrganization(org){
    }
  }, 60000);
  loadOrganizationNotifications();
+}
+
+for(const [shortcut,target] of [
+ ["setup-invite","members-permissions-btn"],["setup-features","module-settings-btn"],["setup-info","org-settings-btn"]
+]){
+ $(shortcut).addEventListener("click",()=>{if(canConfigureModules(selectedOrg))$(target).click();});
 }
 
 $("org-settings-btn").addEventListener("click", () => {
@@ -3514,7 +3535,7 @@ $("org-form").addEventListener("submit",async e=>{
   }});
   if(error||data?.error)throw new Error(data?.error||error.message);
   $("org-dialog").close();toast("선택한 관리항목으로 새 모임을 만들었습니다.");await loadWorkspace();
-  const created=memberships.find(x=>x.id===data.organization.id);if(created)await openOrganization(created);
+  const created=memberships.find(x=>x.id===data.organization.id);if(created)await openOrganization(created,{showSetup:true});
  }catch(error){message("org-message",error.message||"모임을 만들지 못했습니다.");}finally{setBusy(button,false);}
 });
 
