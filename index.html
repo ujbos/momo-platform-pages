@@ -9,7 +9,7 @@
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./momo-icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css?v=20261213-group-setup">
-  <style>[hidden], dialog:not([open]) { display: none !important; }</style>
+  <style>[hidden], dialog:not([open]) { display: none !important; } .password-visibility{display:flex!important;align-items:center;gap:10px;min-height:44px;cursor:pointer}.password-visibility input{width:22px!important;height:22px!important;flex:none;margin:0!important}@media(max-width:600px){#auth-form input:not([type=checkbox]),#org-form input:not([type=checkbox]):not([type=radio]),#org-form textarea,#org-form select{font-size:16px;min-height:44px}#auth-form button,#org-form button{min-height:44px}}</style>
 </head>
 <body>
   <div class="app-shell">
@@ -42,7 +42,7 @@
           <form id="auth-form">
             <label>이메일<input id="email" type="email" autocomplete="email" placeholder="이메일 주소" required></label>
             <label id="signup-nickname-field" class="hidden">별명<input id="signup-nickname" type="text" autocomplete="nickname" minlength="2" maxlength="24" placeholder="모임에서 사용할 별명" disabled></label>
-            <label>비밀번호<input id="password" type="password" autocomplete="current-password" minlength="8" placeholder="8자 이상" required></label>
+            <label>비밀번호<input id="password" type="password" autocomplete="current-password" minlength="8" placeholder="8자 이상" required></label><label class="password-visibility"><input id="show-password" type="checkbox"> 비밀번호 보이기</label>
             <button id="auth-submit" class="button button-primary full" type="submit">로그인</button>
           </form>
           <div id="invite-preview" class="invite-preview hidden" role="status"></div>
@@ -151,8 +151,8 @@
     <form id="org-form">
       <div class="dialog-head"><div><h2>우리 모임 만들기</h2></div><button type="button" id="close-dialog" class="close-btn" aria-label="닫기">×</button></div>
       <label>모임 이름<input id="org-name" maxlength="120" placeholder="예: 우리 동호회" required></label>
-      <label>모임 소개<textarea id="org-description" maxlength="500" rows="3" placeholder="어떤 모임인지 간단히 소개해 주세요."></textarea></label>
-      <label>활동 지역<input id="org-region" maxlength="80" placeholder="예: 경북 구미시, 서울 강남구"></label>
+      <label>모임 소개 (선택)<textarea id="org-description" maxlength="500" rows="3" placeholder="어떤 모임인지 간단히 소개해 주세요."></textarea></label>
+      <label>활동 지역 (선택)<input id="org-region" maxlength="80" placeholder="예: 경북 구미시, 서울 강남구"></label>
       <p class="fine-print">모임 주소는 자동으로 만들어집니다. 영문 주소를 입력할 필요가 없습니다.</p>
       <label class="org-visibility-choice"><input id="org-is-public" type="checkbox"><span><strong>🔎 공개 모임으로 등록</strong><small>체크하면 로그인하지 않은 사람도 모모에서 이 모임을 검색할 수 있습니다. 체크하지 않으면 비공개로 유지됩니다.</small></span></label>
       <h3 class="setup-section-title">① 어떤 종류의 모임인가요?</h3>
@@ -276,5 +276,6 @@
   </section>
   <div id="toast" class="toast" role="status"></div>
   <script type="module" src="./app.js?v=20261215-attendance-rank"></script>
+<script>document.getElementById("show-password").addEventListener("change",function(){document.getElementById("password").type=this.checked?"text":"password";});document.getElementById("auth-form").addEventListener("submit",function(){document.getElementById("show-password").checked=false;document.getElementById("password").type="password";});</script>
 </body>
 </html>
