@@ -98,7 +98,7 @@
         <form id="public-org-search-form" class="public-org-search">
           <label>모임 이름 검색<input id="public-org-query" type="search" maxlength="80" placeholder="예: 축구, 등산, 동창회"></label>
           <label>활동 지역<input id="public-org-region" type="search" maxlength="80" placeholder="예: 구미, 서울 강남구"></label>
-          <label>모임 종류<select id="public-org-type"><option value="">전체 종류</option><option value="sports">스포츠·운동</option><option value="social">친목·동호회</option><option value="alumni">동창회·동문회</option><option value="religious">종교 모임</option><option value="school">학교·학부모</option><option value="volunteer">봉사단체</option><option value="company">회사·조직</option><option value="other">기타 모임</option></select></label>
+          <label>모임 종류<select id="public-org-type"><option value="">전체 종류</option><option value="sports">스포츠·운동</option><option value="social">친목·동호회</option><option value="alumni">동창회·동문회</option><option value="religious">종교 모임</option><option value="school">학교·학원·방과 후 수업</option><option value="volunteer">봉사단체</option><option value="company">회사·조직</option><option value="other">기타 모임</option></select></label>
           <label>정렬<select id="public-org-sort"><option value="latest">최신 등록순</option><option value="popular">회원 많은 순</option></select></label>
           <button id="public-org-search-button" class="button button-primary" type="submit">모임 검색</button>
         </form>
@@ -162,7 +162,7 @@
         <label class="org-type-card"><input type="radio" name="organization-type" value="social"><span>🤝</span><strong>친목·동호회</strong><small>취미, 친목 모임</small></label>
         <label class="org-type-card"><input type="radio" name="organization-type" value="alumni"><span>🎓</span><strong>동창회·동문회</strong><small>기수, 동문 모임</small></label>
         <label class="org-type-card"><input type="radio" name="organization-type" value="religious"><span>🕊️</span><strong>종교 모임</strong><small>교회, 성당, 사찰 등</small></label>
-        <label class="org-type-card"><input type="radio" name="organization-type" value="school"><span>🏫</span><strong>학교·학부모</strong><small>학급, 학부모 모임</small></label>
+        <label class="org-type-card"><input type="radio" name="organization-type" value="school"><span>🏫</span><strong>학교·학원·방과 후 수업</strong><small>학급, 학부모 모임</small></label>
         <label class="org-type-card"><input type="radio" name="organization-type" value="volunteer"><span>💚</span><strong>봉사단체</strong><small>봉사, 지역 활동</small></label>
         <label class="org-type-card"><input type="radio" name="organization-type" value="company"><span>🏢</span><strong>회사·조직</strong><small>업무, 사내 조직</small></label>
         <label class="org-type-card"><input type="radio" name="organization-type" value="other"><span>✨</span><strong>기타 모임</strong><small>직접 필요한 기능 선택</small></label>
@@ -276,7 +276,7 @@
     </div>
   </section>
   <div id="toast" class="toast" role="status"></div>
-  <script type="module" src="./app.js?v=20261215-core-backup"></script>
+  <script type="module" src="./app.js?v=20261215-education-template"></script>
 <script>document.getElementById("show-password").addEventListener("change",function(){document.getElementById("password").type=this.checked?"text":"password";});document.getElementById("auth-form").addEventListener("submit",function(){document.getElementById("show-password").checked=false;document.getElementById("password").type="password";});</script>
 </body>
 </html>
