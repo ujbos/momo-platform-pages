@@ -5284,9 +5284,14 @@ $("education-admin-btn")?.addEventListener("click",()=>{
  ["attendance","수업 출결",[["enrollment_id","수강 학생","enrollments"],["lesson_date","수업 날짜","date"],["status","출결","attendanceStatus"]]],
  ["fees","수강료",[["student_id","학생","students"],["billing_month","청구 월","month"],["amount","수강료","number"],["paid_amount","납부액","number"]]],
  ["assignments","숙제 등록",[["class_id","수업","classes"],["title","과제명","text"],["instructions","내용","text"],["due_date","제출기한","date"]]],
- ["arrival_logs","등하원 기록",[["student_id","학생","students"],["event_type","구분","arrivalStatus"]]]
+ ["arrival_logs","등하원 기록",[["student_id","학생","students"],["event_type","구분","arrivalStatus"]]],
+ ["learning_logs","학습일지",[["student_id","학생","students"],["lesson_date","날짜","date"],["content","학습 내용","text"]]],
+ ["grades","성적관리",[["enrollment_id","수강 학생","enrollments"],["title","평가명","text"],["score","점수","number"],["max_score","만점","number"]]],
+ ["consultations","상담관리",[["student_id","학생","students"],["appointment_at","상담 일시","datetime-local"],["content","상담 내용","text"],["status","상태","appointmentStatus"]]],
+ ["makeups","보강관리",[["enrollment_id","수강 학생","enrollments"],["original_date","기존 수업일","date"],["makeup_date","보강일","date"],["status","상태","appointmentStatus"]]],
+ ["submissions","숙제 제출 기록",[["assignment_id","과제","assignments"],["enrollment_id","수강 학생","enrollments"],["content","제출 내용","text"],["submitted_at","제출 일시","datetime-local"]]]
  ];
- const options={weekday:[["1","월"],["2","화"],["3","수"],["4","목"],["5","금"],["6","토"],["7","일"]],enrollmentStatus:[["pending","신청"],["enrolled","등록"],["waitlisted","대기"],["cancelled","취소"]],attendanceStatus:[["present","출석"],["absent","결석"],["late","지각"],["early_leave","조퇴"]],arrivalStatus:[["arrival","등원"],["departure","하원"]]};
+ const options={appointmentStatus:[["pending","대기"],["confirmed","확정"],["completed","완료"],["cancelled","취소"]],weekday:[["1","월"],["2","화"],["3","수"],["4","목"],["5","금"],["6","토"],["7","일"]],enrollmentStatus:[["pending","신청"],["enrolled","등록"],["waitlisted","대기"],["cancelled","취소"]],attendanceStatus:[["present","출석"],["absent","결석"],["late","지각"],["early_leave","조퇴"]],arrivalStatus:[["arrival","등원"],["departure","하원"]]};
  const tabs=$("education-admin-tabs");tabs.replaceChildren();host.replaceChildren();
  const read=key=>loadPagedRows(()=>supabase.from("education_"+key).select("*").eq("organization_id",org.id).order("id"));
  let seq=0;
@@ -5295,7 +5300,7 @@ $("education-admin-btn")?.addEventListener("click",()=>{
   try{
    const [key,title,fields]=config;
    const refs={};
-   for(const [, ,type] of fields)if(["students","classes","enrollments"].includes(type))refs[type]=await read(type);
+   for(const [, ,type] of fields)if(["students","classes","enrollments","assignments"].includes(type))refs[type]=await read(type);
    if(refs.enrollments){refs.students=await read("students");refs.classes=await read("classes");}
    const rows=await read(key);
    if(!valid()||version!==seq)return;
@@ -5320,7 +5325,7 @@ $("education-admin-btn")?.addEventListener("click",()=>{
    form.onsubmit=async e=>{
     e.preventDefault();if(!valid()||version!==seq||save.disabled)return;
     const payload={organization_id:org.id};
-    for(const [name,,type] of fields){const v=controls[name].value.trim();payload[name]=v===""?null:type==="number"||type==="weekday"?Number(v):type==="month"?v+"-01":v;}
+    for(const [name,,type] of fields){const v=controls[name].value.trim();payload[name]=v===""?null:type==="number"||type==="weekday"?Number(v):type==="month"?v+"-01":type==="datetime-local"?new Date(v).toISOString():v;}
     if(!confirm("입력한 교육 정보를 저장하시겠습니까?"))return;
     setBusy(save,true,"저장 중…");
     try{let q=supabase.from("education_"+key);const {data,error}=await (editing?q.update(payload).eq("organization_id",org.id).eq("id",editing):q.insert(payload)).select("id").single();if(error||!data)throw error||new Error("저장되지 않았습니다.");toast("저장했습니다.");if(valid()&&version===seq)await render(config);}catch(e){toast("저장 실패: "+e.message);}finally{setBusy(save,false);}
@@ -5330,12 +5335,13 @@ $("education-admin-btn")?.addEventListener("click",()=>{
     const card=el("section",null,"card");card.style.padding="12px";
     for(const [name,caption,type] of fields)card.append(el("p",caption+": "+label(type,row[name])));
     if(key==="arrival_logs")card.append(el("p",new Date(row.event_at).toLocaleString("ko-KR")));
-    else{const edit=el("button","수정","button button-ghost");edit.type="button";edit.onclick=()=>{editing=row.id;for(const [name,,type] of fields)controls[name].value=type==="month"?String(row[name]||"").slice(0,7):type==="time"?String(row[name]||"").slice(0,5):row[name]??"";save.textContent="수정 저장";form.scrollIntoView({block:"start"});};card.append(edit);}
+    else{const edit=el("button","수정","button button-ghost");edit.type="button";edit.onclick=()=>{editing=row.id;for(const [name,,type] of fields)controls[name].value=type==="month"?String(row[name]||"").slice(0,7):type==="time"?String(row[name]||"").slice(0,5):type==="datetime-local"&&row[name]?new Date(new Date(row[name]).getTime()-new Date(row[name]).getTimezoneOffset()*60000).toISOString().slice(0,16):row[name]??"";save.textContent="수정 저장";form.scrollIntoView({block:"start"});};card.append(edit);}
     host.append(card);
    }
   }catch(e){if(valid()&&version===seq)host.replaceChildren(el("p","조회 실패: "+e.message));}
  }
  for(const config of configs){const b=el("button",config[1],"button button-ghost");b.type="button";b.onclick=()=>render(config);tabs.append(b);}
- if(openModuleDialog(dialog))render(configs[0]);
+ const summary=el("button","교육 현황","button button-primary");summary.type="button";summary.onclick=async()=>{const version=++seq;host.replaceChildren(el("p","집계 중…"));try{const keys=["students","classes","enrollments","fees","assignments","arrival_logs"];const results=await Promise.all(keys.map(key=>supabase.from("education_"+key).select("id",{count:"exact",head:true}).eq("organization_id",org.id)));if(!valid()||version!==seq)return;host.replaceChildren(el("h3","교육기관 현황"));results.forEach((r,i)=>host.append(el("p",["학생","수업","수강 등록 기록","수강료 기록","숙제","등하원 기록"][i]+": "+(r.error?"조회 실패":r.count+"건"))));}catch(e){if(valid()&&version===seq)host.replaceChildren(el("p","집계 실패: "+e.message));}};tabs.prepend(summary);
+ if(openModuleDialog(dialog))summary.click();
 });
 $("education-admin-close")?.addEventListener("click",()=>closeModuleDialog($("education-admin-dialog")));
