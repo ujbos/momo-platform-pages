@@ -15,9 +15,9 @@ ${src.slice(src.indexOf('function orderedModuleKeys'),src.indexOf('async functio
 const memberTerms=v=>v,localizedModuleLabel=(v,f)=>v||f,renderCustomModuleSettings=async()=>[],setupModuleOrder=()=>{},compareModuleVersions=()=>0,openModule=openEducationCard;
 ${src.slice(src.indexOf('async function loadModuleSettings'),src.indexOf('async function renderCustomModuleSettings'))}
 const $=id=>document.getElementById(id),currentUserId='demo',selectedOrg={organization_type:'school',id:'org'},canManageOrg=()=>true,accountNickname=()=> '가상계정',toast=console.log,setBusy=()=>{},openModuleDialog=d=>{d.showModal();return true},closeModuleDialog=d=>d.close(),loadExcelLibrary=async()=>XLSX,loadPagedRows=async f=>(await f()).data;
-const rows={guardian_links:[{guardian_user_id:'demo',student_id:'a',status:'approved'}],student_accounts:[{student_id:'a',status:'approved'}],students:[{id:'a',full_name:'가상하늘'}],classes:[{id:'c',title:'가상수학',instructor_user_id:'demo',weekday:1,start_time:'09:00:00'}],enrollments:[{id:'e',class_id:'c',student_id:'a',status:'enrolled'}],assignments:[{id:'x',class_id:'c',title:'가상숙제'}],submissions:[{enrollment_id:'e',assignment_id:'x',content:'가상답안'}]};
+const rows={attendance:[{enrollment_id:'e',lesson_date:'2026-12-02',status:'present'}],letters:[{id:'l',student_id:'a',title:'보호자 안내',content:'가상 공지'}],guardian_links:[{guardian_user_id:'demo',student_id:'a',status:'approved'}],student_accounts:[{student_id:'a',status:'approved'}],students:[{id:'a',full_name:'가상하늘'}],classes:[{id:'c',title:'가상수학',instructor_user_id:'demo',weekday:1,start_time:'09:00:00'}],enrollments:[{id:'e',class_id:'c',student_id:'a',status:'enrolled'}],assignments:[{id:'x',class_id:'c',title:'가상숙제'}],submissions:[{enrollment_id:'e',assignment_id:'x',submitted_at:'2026-12-03T00:00:00Z',content:'가상답안'}]};
 const supabase={rpc(name,args){return {data:{records:true,attendance:{present:2},fees:[{month:'2026-01-01',remaining:20000}],grades:[{title:'평가',score:85,max_score:100}],appointments:args.requested?[{at:args.requested,state:'pending'}]:[]}}},from(t){return {data:t==="organization_modules"?(window.modules||[]):rows[t.slice(10)]||[],select(){return this},order(){return this},limit(){return this},eq(){return this},in(){return this},insert(v){window.saved=v;return {}}}},channel(){return {on(a,b,f){window.notify=f;return this},subscribe(cb){window.state=cb;cb('SUBSCRIBED');return this}}},removeChannel(){}};
-`+src.match(/function el\(tag,text,cls\).*\n/)[0]+src.match(/function act\(text,cls,fn\).*\n/)[0]+src.slice(src.indexOf('function excelDownloadButton'),src.indexOf('async function downloadExcel'))+src.slice(src.indexOf('$("education-admin-btn")?.addEventListener'))})
+`+src.slice(src.indexOf('async function readExcelRows'),src.indexOf('async function readAttendanceExcel'))+src.match(/function el\(tag,text,cls\).*\n/)[0]+src.match(/function act\(text,cls,fn\).*\n/)[0]+src.slice(src.indexOf('function excelDownloadButton'),src.indexOf('async function downloadExcel'))+src.slice(src.indexOf('$("education-admin-btn")?.addEventListener'))})
 await p.evaluate(()=>document.querySelector('#education-family-btn').click())
 await p.waitForSelector('#education-family-content textarea',{timeout:3000})
 assert.deepEqual(await p.evaluate(()=>upcomingLessons({weekday:1,start_time:'09:00'},new Date('2026-12-28T00:01:00Z'))),['2027-01-04','2027-01-11','2027-01-18','2027-01-25'])
@@ -36,8 +36,28 @@ await p.locator('form:has(textarea) select').last().selectOption('x')
 await p.locator('#education-family-content textarea').fill('내 답안')
 await p.getByRole('button',{name:'숙제 제출',exact:true}).click()
 assert.equal(await p.evaluate(()=>saved.enrollment_id),'e')
+await p.getByText('공지 · 보호자 안내').click()
+await p.getByText('읽음 확인',{exact:true}).click()
+assert.equal(await p.evaluate(()=>saved.letter_id),'l')
+assert.match(await p.evaluate(()=>lessonPreview({id:'c',weekday:1,start_time:'09:00'},[{class_id:'c',lesson_date:upcomingLessons({weekday:1,start_time:'09:00'})[0],status:'closed'}]).textContent),/휴강/)
+await p.locator('#education-family-content input[type=month]').fill('2026-12')
+const popup=p.waitForEvent('popup',{timeout:3500})
+await p.getByText('월간 보고서 · PDF 저장').click()
+const report=await popup
+await report.getByText('출결 기록 1건 · 숙제 제출 1건').waitFor({timeout:3000})
+assert.ok((await report.pdf()).length>1000)
+await report.close()
 await p.click('#education-family-close')
 await p.evaluate(()=>document.querySelector('#education-admin-btn').click())
+await p.getByText('교육기관 현황 · 전체 기간').waitFor({timeout:3000})
+await p.getByText('학생관리',{exact:true}).first().click()
+await p.locator('[aria-label="학급 필터"]').selectOption('미지정',{timeout:3000})
+const wb=xlsx.utils.book_new()
+xlsx.utils.book_append_sheet(wb,xlsx.utils.aoa_to_sheet([['학생 이름','학년·반'],['가상하늘',''],['가상별','1반'],['가상별','1반']]),'학생')
+p.once('dialog',d=>d.accept())
+await p.locator('#education-admin-content input[type=file]').setInputFiles({name:'학생.xlsx',mimeType:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',buffer:xlsx.write(wb,{bookType:'xlsx',type:'buffer'})})
+await p.waitForFunction(()=>Array.isArray(saved),null,{timeout:3000})
+assert.equal(await p.evaluate(()=>saved.length),1)
 await p.getByText('계정 승인·철회',{exact:true}).click()
 await p.getByText('승인 철회',{exact:true}).first().waitFor({timeout:3000})
 await p.getByText('수업 시간표',{exact:true}).first().click()
