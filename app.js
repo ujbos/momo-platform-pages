@@ -2903,7 +2903,7 @@ async function loadPagedRows(makeQuery){
  }
 }
 
-function summarizeAttendancePeriod(people,events,records){
+function summarizeAttendancePeriod(people,events,records,topCount=10,bottomCount=5){
  const memberTotals=new Map();
  const eventTotals=new Map();
  for(const record of records){
@@ -2929,7 +2929,7 @@ function summarizeAttendancePeriod(people,events,records){
   });
  }
  return {
-  top:rank(-1,10),bottom:rank(1,5),
+  top:rank(-1,topCount),bottom:rank(1,bottomCount),
   events:events.map(event=>({...event,...(eventTotals.get(event.id)||{count:0,present:0})}))
  };
 }
@@ -3024,12 +3024,13 @@ async function renderAttendance(){
   loadPagedRows(()=>supabase.from("organization_people").select("id,full_name,linked_user_id,is_active")
    .eq("organization_id",organizationId).order("graduation_cohort",{nullsFirst:false}).order("full_name").order("id")),
   supabase.from("organization_attendance_settings")
-   .select("period_start,period_end,teams").eq("organization_id",organizationId).maybeSingle()
+   .select("period_start,period_end,teams,top_count,bottom_count").eq("organization_id",organizationId).maybeSingle()
  ]);
  if(selectedOrg?.id!==organizationId||activeModule!=="attendance")return;
  if(settingsResult.error)throw settingsResult.error;
  const today=localToday();
  const settings=settingsResult.data||{period_start:today.slice(0,4)+"-01-01",period_end:today.slice(0,4)+"-12-31",teams:{}};
+ const topCount=settings.top_count??10,bottomCount=settings.bottom_count??5;
  const teamFor=person=>Object.hasOwn(settings.teams,person.id)?settings.teams[person.id]:"";
  const people=allPeople.filter(person=>person.is_active);
  const periodEvents=events.filter(event=>event.event_date>=settings.period_start&&event.event_date<=settings.period_end);
@@ -3042,15 +3043,15 @@ async function renderAttendance(){
    result.push(...await loadPagedRows(()=>supabase.from("attendance_records").select("event_id,person_id,is_present")
     .eq("organization_id",organizationId).in("event_id",ids).order("event_id").order("person_id")));
   }
-  const report=summarizeAttendancePeriod(people,selected,result);
+  const report=summarizeAttendancePeriod(people,selected,result,topCount,bottomCount);
   if(includeTeams&&allPeople.some(person=>teamFor(person))){
    report.teamsByEvent=groupAttendanceTeams(result,allPeople,teamFor);
   }
   return report;
  }
  function showPeriod(mode){
-  if(savingAttendance)return;
-  const title=mode==="history"?"행사별 출석 기록":mode==="top"?"출석률 상위 10명":"출석률 하위 5명";
+  if(savingAttendance||(mode==="top"&&!topCount)||(mode==="bottom"&&!bottomCount))return;
+  const title=mode==="history"?"행사별 출석 기록":mode==="top"?"출석률 상위 "+topCount+"명":"출석률 하위 "+bottomCount+"명";
   const {dialog,content}=attendanceDialog(title,"attendance-period-dialog");
   root.append(dialog);
   if(!openModuleDialog(dialog)){dialog.remove();return;}
@@ -3174,21 +3175,24 @@ async function renderAttendance(){
  const dashHeading=el("div",null,"attendance-dashboard-heading");
  dashHeading.append(el("strong","출석률 대시보드"),el("small",settings.period_start+" ~ "+settings.period_end));
  const dashActions=el("div",null,"attendance-dashboard-actions");
- dashActions.append(
-  act("상위 10명","button-ghost",()=>showPeriod("top")),
-  act("하위 5명","button-ghost",()=>showPeriod("bottom")),
-  act("행사별 기록","button-ghost",()=>showPeriod("history"))
- );
+ if(topCount)dashActions.append(act("상위 "+topCount+"명","button-ghost",()=>showPeriod("top")));
+ if(bottomCount)dashActions.append(act("하위 "+bottomCount+"명","button-ghost",()=>showPeriod("bottom")));
+ if(!topCount&&!bottomCount)dashHeading.append(el("small","출석 랭킹 비공개"));
+ dashActions.append(act("행사별 기록","button-ghost",()=>showPeriod("history")));
  dashboard.append(dashHeading,dashActions);
  root.append(dashboard);
  if(canManageOrg(selectedOrg)){
-  dashActions.append(act("기간·팀 설정","button-ghost",()=>{
+  dashActions.append(act("기간·팀·랭킹 설정","button-ghost",()=>{
    if(savingAttendance)return;
    if(hasChanges&&!confirm("저장하지 않은 출석 체크가 있습니다. 설정 화면을 열까요?"))return;
-   const {dialog,content,close}=attendanceDialog("출석 기간·팀 설정","attendance-settings-dialog");
+   const {dialog,content,close}=attendanceDialog("출석 기간·팀·랭킹 설정","attendance-settings-dialog");
    const from=makeField("집계 시작일","attendance-period-start","date",settings.period_start);
    const to=makeField("집계 종료일","attendance-period-end","date",settings.period_end);
    const form=makeForm("attendance-settings-form","설정 저장");
+   const topField=makeField("상위 공개 인원","attendance-rank-top","number",String(topCount));
+   const bottomField=makeField("하위 공개 인원","attendance-rank-bottom","number",String(bottomCount));
+   for(const field of [topField,bottomField]){const input=field.querySelector("input");input.min="0";input.max="1000";input.step="1";input.required=true;}
+   const rankHint=el("p","0명으로 설정하면 해당 랭킹을 표시하지 않습니다. 행사별 기록은 그대로 조회할 수 있습니다.","muted");
    const teamFields=people.map(person=>({
     person,field:makeField(rosterName(person),"attendance-team-"+person.id,"text",teamFor(person),"예: 청룡팀")
    }));
@@ -3227,13 +3231,15 @@ async function renderAttendance(){
     excelTools,excelMessage,...teamFields.map(({field})=>field));
    const message=el("p",null,"message");
    message.setAttribute("role","status");
-   form.prepend(from,to,teams,message);
+   form.prepend(from,to,topField,bottomField,rankHint,teams,message);
    form.addEventListener("submit",async event=>{
     event.preventDefault();
     if(selectedOrg?.id!==organizationId||!canManageOrg(selectedOrg)||uploadTeams.disabled)return;
     const start=from.querySelector("input").value;
     const end=to.querySelector("input").value;
     if(!start||!end||start>end){message.textContent="올바른 집계 시작일과 종료일을 선택해 주세요.";return;}
+    const top=topField.querySelector("input"),bottom=bottomField.querySelector("input");
+    if(!top.value||!bottom.value||!top.checkValidity()||!bottom.checkValidity()){message.textContent="공개 인원은 0~1000 사이의 정수로 입력해 주세요.";return;}
     const assignments={...settings.teams};
     for(const {person,field} of teamFields){
      const name=field.querySelector("input").value.trim();
@@ -3246,7 +3252,7 @@ async function renderAttendance(){
     close.disabled=true;
     try{
      const q=await supabase.from("organization_attendance_settings").upsert({
-      organization_id:organizationId,period_start:start,period_end:end,teams:assignments
+      organization_id:organizationId,period_start:start,period_end:end,teams:assignments,top_count:Number(top.value),bottom_count:Number(bottom.value)
      },{onConflict:"organization_id"});
      if(q.error)throw q.error;
      closeModuleDialog(dialog);
