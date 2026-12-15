@@ -17,19 +17,9 @@ end $$;
 revoke all on function public.edu_issue from public,anon;
 grant execute on function public.edu_issue to authenticated;
 alter table public.education_classes
-  add column if not exists teacher_user_id uuid references auth.users(id) on delete set null;
-alter table public.education_students
-  add column if not exists created_at timestamptz not null default now();
-alter table public.education_enrollments
-  add column if not exists created_at timestamptz not null default now();
-
+  add column if not exists instructor_user_id uuid references auth.users(id) on delete set null;
 create index if not exists education_classes_teacher_idx
-  on public.education_classes(organization_id, teacher_user_id);
-create unique index if not exists education_students_org_id_uq
-  on public.education_students(organization_id,id);
-create unique index if not exists education_classes_org_id_uq
-  on public.education_classes(organization_id,id);
-
+  on public.education_classes(organization_id, instructor_user_id);
 create table if not exists public.education_guardian_links (
   id uuid primary key default gen_random_uuid(),
   organization_id uuid not null references public.organizations(id) on delete cascade,
@@ -170,7 +160,7 @@ returns boolean language sql stable security definer set search_path = '' as $$
   select exists (
     select 1 from public.education_classes c
     where c.organization_id = p_organization_id and c.id = p_class_id
-      and c.teacher_user_id = (select auth.uid())
+      and c.instructor_user_id = (select auth.uid())
   ) and private.has_org_role(p_organization_id, array['owner','admin','manager','member']);
 $$;
 
@@ -362,4 +352,12 @@ do $$ begin
   end if;
 end $$;
 
+create function private.edu_check_submission() returns trigger language plpgsql security definer set search_path='' as $$
+begin
+ if not exists(select from public.education_enrollments e join public.education_assignments a on a.organization_id=e.organization_id and a.class_id=e.class_id
+ where e.organization_id=new.organization_id and e.id=new.enrollment_id and a.id=new.assignment_id) then raise exception '과제와 수업을 확인해 주세요.'; end if;
+ if not coalesce(private.has_org_role(new.organization_id,array['owner','admin']),false) then new.submitted_at=now(); new.created_at=now(); end if;
+ return new;
+end $$;
+create trigger edu_check_submission before insert or update on public.education_submissions for each row execute function private.edu_check_submission();
 commit;

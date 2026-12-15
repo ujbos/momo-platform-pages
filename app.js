@@ -5280,7 +5280,7 @@ $("education-admin-btn")?.addEventListener("click",()=>{
  const valid=()=>selectedOrg?.id===org.id&&canManageOrg(selectedOrg)&&dialog.open;
  const configs=[
  ["students","학생관리",[["full_name","학생 이름","text"],["grade","학년·반","text"]]],
- ["classes","수업 시간표",[["title","수업명","text"],["weekday","요일","weekday"],["start_time","시작 시간","time"],["end_time","종료 시간","time"],["room","교실","text"],["capacity","정원","number"],["teacher_user_id","담당 강사","teachers"]]],
+ ["classes","수업 시간표",[["title","수업명","text"],["weekday","요일","weekday"],["start_time","시작 시간","time"],["end_time","종료 시간","time"],["room","교실","text"],["capacity","정원","number"],["instructor_user_id","담당 강사","teachers"]]],
  ["enrollments","수강 등록",[["student_id","학생","students"],["class_id","수업","classes"],["status","상태","enrollmentStatus"]]],
  ["attendance","수업 출결",[["enrollment_id","수강 학생","enrollments"],["lesson_date","수업 날짜","date"],["status","출결","attendanceStatus"]]],
  ["fees","수강료",[["student_id","학생","students"],["billing_month","청구 월","month"],["amount","수강료","number"],["paid_amount","납부액","number"]]],
@@ -5319,10 +5319,10 @@ $("education-admin-btn")?.addEventListener("click",()=>{
     const wrapper=el("label",caption);let input;
     if(options[type]||refs[type]){
      input=el("select");const list=options[type]||refs[type].map(x=>[type==="teachers"?x.user_id:x.id,label(type,type==="teachers"?x.user_id:x.id)]);
-     if(["teachers"].includes(type)||name==="teacher_user_id"){const none=el("option","담당 강사 선택 (선택 사항)");none.value="";input.append(none);}
+     if(["teachers"].includes(type)||name==="instructor_user_id"){const none=el("option","담당 강사 선택 (선택 사항)");none.value="";input.append(none);}
      for(const [v,l] of list){const opt=el("option",l);opt.value=v;input.append(opt);}
-    }else{input=el("input");input.type=type;if(type==="number"){input.min="0";input.step="1";}}
-    input.required=!["grade","room","instructions","capacity","teacher_user_id"].includes(name);controls[name]=input;wrapper.append(input);form.append(wrapper);
+    }else{input=el("input");input.type=type;if(type==="number"){input.min=name==="capacity"?"1":"0";input.step="1";}}
+    input.required=!["grade","room","instructions","capacity","instructor_user_id"].includes(name);controls[name]=input;wrapper.append(input);form.append(wrapper);
    }
    const save=el("button","저장","button button-primary");save.type="submit";form.append(save);
    const reset=el("button","새로 등록","button button-ghost");reset.type="button";reset.onclick=()=>{editing=null;form.reset();save.textContent="저장";};form.append(reset);host.append(form);
@@ -5339,7 +5339,7 @@ $("education-admin-btn")?.addEventListener("click",()=>{
      if(!valid()||version!==seq||!confirm("현재 목록을 개인 기기에 저장합니다. 안전하게 보관해 주세요."))return;
      const sheet=await loadExcelLibrary();
      if(!valid()||version!==seq)return;
-     const cols=fields.filter(([name])=>name!=="teacher_user_id"&&name!=="instructions");
+     const cols=fields.filter(([name])=>name!=="instructor_user_id"&&name!=="instructions");
      const book=sheet.utils.book_new();
      sheet.utils.book_append_sheet(book,sheet.utils.aoa_to_sheet([cols.map(f=>f[1]),...rows.map(row=>cols.map(([n,,t])=>String(label(t,row[n]))))]),title);
      sheet.writeFile(book,"모모_"+title+".xlsx");
@@ -5471,11 +5471,11 @@ $("education-family-btn")?.addEventListener("click",async()=>{
    if(activeAccount){const {data:enrollments,error}=await supabase.from("education_enrollments").select("id,class_id,status").eq("organization_id",org.id).eq("student_id",activeAccount.student_id).eq("status","enrolled");if(error)throw error;const ids=[...(enrollments||[]).map(x=>x.class_id)];
     if(ids.length){const {data:assignments,error:assignmentError}=await supabase.from("education_assignments").select("id,class_id,title,instructions,due_date").eq("organization_id",org.id).in("class_id",ids).order("due_date");if(assignmentError)throw assignmentError;
      const select=document.createElement("select");select.required=true;select.append(new Option("제출할 숙제 선택",""));(assignments||[]).forEach(a=>select.append(new Option(a.title+(a.due_date?" · "+a.due_date:""),a.id)));
-     const content=document.createElement("textarea");content.required=true;content.maxLength=5000;content.placeholder="숙제 내용을 입력하세요.";const form=document.createElement("form");form.style.cssText="display:grid;gap:8px;margin-top:12px";form.append(select,content);const submit=document.createElement("button");submit.type="submit";submit.className="button button-primary";submit.textContent="숙제 제출";form.append(submit);const submitStatus=text("p",null,"message");form.onsubmit=async e=>{e.preventDefault();const assignment=(assignments||[]).find(a=>a.id===select.value);const enrollment=(enrollments||[]).find(x=>x.class_id===assignment?.class_id);if(!assignment||!enrollment)return;submit.disabled=true;try{const {error}=await supabase.from("education_submissions").insert({organization_id:org.id,assignment_id:assignment.id,enrollment_id:enrollment.id,content:content.value.trim(),submitted_at:new Date().toISOString()});if(error)throw error;submitStatus.textContent="숙제를 제출했습니다.";content.value="";}catch(err){submitStatus.textContent="제출하지 못했습니다: "+err.message;}finally{submit.disabled=false;}};student.append(form,submitStatus);
+     const content=document.createElement("textarea");content.required=true;content.maxLength=5000;content.placeholder="숙제 내용을 입력하세요.";const form=document.createElement("form");form.style.cssText="display:grid;gap:8px;margin-top:12px";form.append(select,content);const submit=document.createElement("button");submit.type="submit";submit.className="button button-primary";submit.textContent="숙제 제출";form.append(submit);const submitStatus=text("p",null,"message");form.onsubmit=async e=>{e.preventDefault();const assignment=(assignments||[]).find(a=>a.id===select.value);const enrollment=(enrollments||[]).find(x=>x.class_id===assignment?.class_id);if(!valid()||version!==sequence||!assignment||!enrollment)return;submit.disabled=true;try{const {error}=await supabase.from("education_submissions").insert({organization_id:org.id,assignment_id:assignment.id,enrollment_id:enrollment.id,content:content.value.trim(),submitted_at:new Date().toISOString()});if(error)throw error;submitStatus.textContent="숙제를 제출했습니다.";content.value="";}catch(err){submitStatus.textContent="제출하지 못했습니다: "+err.message;}finally{submit.disabled=false;}};student.append(form,submitStatus);
     }else student.append(text("p","등록된 수업이 없습니다.","muted"));
    }
    const teacher=section("내 담당 수업");
-   const {data:courses,error:courseError}=await supabase.from("education_classes").select("id,title").eq("organization_id",org.id).eq("teacher_user_id",viewer);
+   const {data:courses,error:courseError}=await supabase.from("education_classes").select("id,title").eq("organization_id",org.id).eq("instructor_user_id",viewer);
    if(courseError)throw courseError;
    for(const course of courses){
     teacher.append(text("h4",course.title));
