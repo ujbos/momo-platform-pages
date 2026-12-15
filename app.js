@@ -1388,6 +1388,7 @@ async function openOrganization(org,{showSetup=false}={}){
  $("workspace-logo").style.background=org.brand_primary_color||"#17243a";$("workspace-logo").style.color=org.brand_accent_color||"#e4bd63";
  $("org-settings-btn").classList.toggle("hidden",!canManageOrg(org));
  $("members-permissions-btn").classList.toggle("hidden",!canManageOrg(org));
+ $("org-backup-btn")?.classList.toggle("hidden",!canManageOrg(org));
  $("module-settings-btn").classList.toggle("hidden",!canConfigureModules(org));
  pendingJoinAlertCount = null;
  $("pending-join-alert").classList.toggle("hidden",!canManageOrg(org));
@@ -5250,3 +5251,22 @@ async function renderPhotos(){
  });
  await load();
 }
+
+$("org-backup-btn")?.addEventListener("click",async()=>{
+ const org=selectedOrg,button=$("org-backup-btn");
+ if(!org||!canManageOrg(org)||button.disabled)return;
+ if(!confirm("회원 및 재정 정보가 포함된 파일입니다. 안전한 장소에 보관해 주세요. 사진·첨부파일 원본은 포함되지 않습니다. 계속하시겠습니까?"))return;
+ setBusy(button,true,"백업 준비 중…");
+ try{
+ const tables=["organization_people","organization_dues","finance_transactions","finance_opening_balances","attendance_events","attendance_records","organization_attendance_settings","organization_notices","organization_schedules"];
+ const data={};
+ for(const table of tables){
+ if(selectedOrg?.id!==org.id)throw new Error("모임이 변경되었습니다.");
+ const order=table==="organization_attendance_settings"?"organization_id":"id";
+ data[table]=await loadPagedRows(()=>supabase.from(table).select("*").eq("organization_id",org.id).order(order));
+ }
+ if(selectedOrg?.id!==org.id)throw new Error("모임이 변경되었습니다.");
+ const blob=new Blob([JSON.stringify({format:"momo-core-export-v1",organization_id:org.id,exported_at:new Date().toISOString(),data},null,2)],{type:"application/json"});
+ const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="momo-backup-"+new Date().toISOString().slice(0,10)+".json";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);toast("기초 데이터 백업 파일을 만들었습니다.");
+ }catch(e){toast("백업 실패: "+e.message);}finally{setBusy(button,false);}
+});
