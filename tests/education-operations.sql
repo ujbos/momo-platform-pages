@@ -1,0 +1,30 @@
+begin;
+do $$
+declare o uuid:=gen_random_uuid();a uuid:=gen_random_uuid();s uuid:=gen_random_uuid();g uuid:=gen_random_uuid();t uuid:=gen_random_uuid();u uuid:=gen_random_uuid();c uuid:=gen_random_uuid();d uuid:=gen_random_uuid();e uuid:=gen_random_uuid();k uuid;
+begin
+insert into auth.users(id) values(a),(g),(t),(u);
+insert into organizations(id,name,slug,organization_type) values(o,'가상교육64','qa-'||o,'school');
+insert into organization_memberships(organization_id,user_id,role,status) values(o,a,'owner','active'),(o,g,'member','active'),(o,t,'member','active'),(o,u,'member','active');
+insert into education_students(id,organization_id,full_name) values(s,o,'가상');
+insert into education_classes(id,organization_id,title,instructor_user_id,allow_requests) values(c,o,'A',t,false),(d,o,'B',null,true);
+insert into education_enrollments(id,organization_id,class_id,student_id,status) values(e,o,c,s,'enrolled');
+insert into education_guardian_links(organization_id,student_id,guardian_user_id,status) values(o,s,g,'approved');
+insert into education_student_accounts(organization_id,student_id,user_id,status) values(o,s,u,'approved');
+set local role authenticated;
+perform set_config('request.jwt.claim.sub',g::text,true);
+if jsonb_array_length(edu_action(o,'catalog',s))<>1 then raise exception 'catalog';end if;
+perform edu_action(o,'request',s,d);perform edu_action(o,'cancel',s,d);
+begin perform edu_action(o,'mark',null,e,'late',current_date-1);raise exception 'leak';exception when insufficient_privilege then null;end;
+perform set_config('request.jwt.claim.sub',t::text,true);
+perform edu_action(o,'mark',null,e,'present',current_date-1);
+begin perform edu_action(o,'rates');raise exception 'fees leak';exception when insufficient_privilege then null;end;
+perform set_config('request.jwt.claim.sub',u::text,true);
+k:=(edu_action(o,'pass',s)#>>'{}')::uuid;
+perform set_config('request.jwt.claim.sub',a::text,true);
+perform edu_action(o,'scan',null,k,'arrival');
+begin perform edu_action(o,'scan',null,k,'arrival');raise exception 'replay';exception when insufficient_privilege then null;end;
+perform edu_action(o,'rate',s,null,'30000');
+if edu_action(o,'bill')<>'1'::jsonb then raise exception 'billing';end if;
+if edu_action(o,'bill')<>'0'::jsonb then raise exception 'duplicate';end if;
+end $$;
+rollback;
