@@ -56,7 +56,7 @@ const organizationTemplates = {
  social:{base:["members","schedule","notices"],extra:["dues","finance","photos","resources","meals","attendance"]},
  alumni:{base:["members","dues","finance","attendance","schedule","notices"],extra:["photos","resources","meals"]},
  religious:{base:["members","schedule","notices","offerings"],extra:["attendance","dues","finance","photos","resources","meals"]},
- school:{base:["members","schedule","attendance","notices"],extra:["dues","finance","photos","resources","meals"]},
+ school:{base:["schedule","notices","resources","study"],extra:["tasks","subgroups","resource_booking","welcome_guide","polls","class_passes"]},
  volunteer:{base:["members","schedule","attendance","notices"],extra:["finance","photos","resources","dues","meals"]},
  company:{base:["members","schedule","notices"],extra:["attendance","finance","resources","photos","dues"]},
  other:{base:["members","notices"],extra:["schedule","attendance","dues","finance","photos","resources","meals","tournament","offerings"]}
