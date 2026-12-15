@@ -1259,3 +1259,16 @@ input,select,textarea{font-size:16px}
  #module-grid article h3{font-size:17px}
  #module-grid article p{font-size:14px}
 }
+
+.personal-row,#pin-options{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:10px 0}
+#personal-tools{background:#fff;border:1px solid #dfe6ef;border-radius:16px;padding:12px 16px;margin:12px 0}
+#personal-tools .hub-title{margin:0}
+.personal-row select,.personal-row button,#personal-tools button,#pin-options label{font-size:15px;min-height:44px;border-radius:12px;padding:9px 12px;max-width:100%;overflow-wrap:anywhere}
+.personal-row select,.personal-row button,#personal-tools button{background:#f2f5fa;border:1px solid #dce3ed;color:#243752;width:auto;cursor:pointer}
+#pinned button{background:#17243a;color:white}
+#pin-options label{display:flex;align-items:center;gap:7px;background:#f5f7fa;cursor:pointer}
+#pin-options input{width:20px;height:20px;margin:0}
+#personal-home label{display:flex;gap:10px;align-items:center;min-width:0;max-width:100%}
+#personal-home select{min-width:0;flex:1}
+#dashboard-notifications select{min-width:0;flex:1 1 110px}
+@media(max-width:540px){#personal-home label{width:100%}.personal-row select{font-size:16px}#personal-tools{padding:10px}}

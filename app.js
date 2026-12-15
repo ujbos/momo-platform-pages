@@ -869,6 +869,10 @@ $("nickname-form").addEventListener("submit",async event=>{
 function clearWorkspaceIdentity(){
  selectedOrg=null;
  currentUserId=null;
+ memberships=[];pendingOrganizations=[];
+ for(const id of ["org-grid","module-grid","pinned","recent-tools","pin-options","home-first","news-org","dashboard-notification-list"])$(id).replaceChildren();
+ $("personal-home").hidden=true;
+ $("news-status").value="all";
  $("notification-inbox-list").removeAttribute("data-org-id");
  $("notification-inbox-list").replaceChildren();
  currentNickname="";
@@ -892,6 +896,7 @@ $("logout-btn").addEventListener("click",async()=>{
 async function loadWorkspace() {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) return showView("auth-view");
+  if(currentUserId&&currentUserId!==user.id)clearWorkspaceIdentity();
   currentUserId = user.id;
   currentNickname=cleanNickname(user.user_metadata?.nickname);
   $("logout-btn").classList.remove("hidden");
@@ -902,6 +907,7 @@ async function loadWorkspace() {
    showNicknameDialog(true);
    return;
   }
+  $("personal-home").hidden=true;
   const grid=$("org-grid");
   const load=startListLoad(grid,"나의 모임을 확인하고 있습니다.",{valid:()=>currentUserId===user.id});
   $("empty-state").classList.add("hidden");
@@ -1043,21 +1049,82 @@ function openSocialShare(title,text,url,membersOnly=false){
  if(!openModuleDialog(dialog))dialog.remove();
 }
 
+function arrangeHome(){
+ const viewer=currentUserId,first=$("home-first"),order=$("home-order"),grid=$("org-grid"),news=$("dashboard-notifications");
+ $("personal-home").hidden=!memberships.length;
+ const prefs=personalStore(viewer,"home");
+ first.replaceChildren(new Option("기본 순서",""),...memberships.map(o=>new Option(o.name,o.id)));
+ first.value=memberships.some(o=>o.id===prefs.first)?prefs.first:"";
+ order.value=prefs.order==="news"?"news":"groups";
+ const original=[...grid.children];
+ function apply(){
+  if(currentUserId!==viewer)return;
+  grid.replaceChildren(...original.filter(n=>n.dataset.org===first.value),...original.filter(n=>n.dataset.org!==first.value));
+  if(order.value==="news")grid.before(news);else $("empty-state").after(news);
+ }
+ first.onchange=order.onchange=()=>{
+  if(currentUserId!==viewer)return;
+  savePersonal(viewer,"home",{first:first.value,order:order.value});apply();
+ };
+ apply();
+ const group=$("news-org"),status=$("news-status");
+ group.replaceChildren(new Option("모든 모임",""),...memberships.map(o=>new Option(o.name,o.id)));
+ status.value=prefs.unread?"unread":"all";
+ group.onchange=$("news-refresh").onclick=()=>loadDashboardNotifications();
+ status.onchange=()=>{
+  savePersonal(viewer,"home",{unread:status.value==="unread"});
+  loadDashboardNotifications();
+ };
+}
+let newsVersion=0;
 async function loadDashboardNotifications(){
  const section=$("dashboard-notifications"),host=$("dashboard-notification-list"),viewer=currentUserId;
  if(!host||!viewer||section.classList.contains("hidden"))return;
- const load=startListLoad(host,"알림을 확인하고 있습니다.",{keep:host.childElementCount>0,valid:()=>viewer===currentUserId});
- try{const {data,error}=await withListTimeout(supabase.from("organization_notifications").select("id,organization_id,title,created_at,read_at").eq("recipient_user_id",viewer).order("created_at",{ascending:false}).limit(50));
- if(!load.current())return;
- if(error)throw error;const rows=(data||[]).filter(row=>memberships.some(org=>org.id===row.organization_id)),unread=rows.filter(x=>!x.read_at);$("dashboard-notification-count").textContent=unread.length>99?"99+":String(unread.length);$("dashboard-notification-count").classList.toggle("hidden",!unread.length);
- const list=$("dashboard-notification-list");list.replaceChildren();if(!rows.length)list.append(el("p","새로운 알림이 없습니다.","muted"));
- rows.slice(0,5).forEach(row=>{const org=memberships.find(x=>x.id===row.organization_id);if(!org)return;const b=el("button",null,"dashboard-notification-item"+(row.read_at?"":" is-unread")),copy=el("span",null,"dashboard-notification-copy");copy.append(el("strong",row.title),el("small",org.name+" · "+new Date(row.created_at).toLocaleString("ko-KR")));b.append(copy,el("span",row.read_at?"보기":"새 알림","dashboard-notification-state"));b.addEventListener("click",async()=>{try{await openOrganization(org);if(selectedOrg?.id===org.id)$("notification-inbox-btn").click();}catch(e){toast("알림을 열지 못했습니다.");}});list.append(b);});
- }catch(error){
-  if(load.current()){
-   $("dashboard-notification-count").classList.add("hidden");
-   listLoadError(host,error,loadDashboardNotifications);
+ const version=++newsVersion,ids=memberships.map(o=>o.id),filter=$("news-org").value,unread=$("news-status").value==="unread",badge=$("dashboard-notification-count");
+ const valid=()=>currentUserId===viewer&&version===newsVersion&&!section.classList.contains("hidden");
+ badge.classList.add("hidden");
+ host.replaceChildren(el("p","알림을 확인하고 있습니다.","muted"));
+ if(!ids.length){host.replaceChildren(el("p","참여 중인 모임이 없습니다."));return;}
+ const base=(cols,options)=>supabase.from("organization_notifications").select(cols,options).eq("recipient_user_id",viewer);
+ let offset=0;
+ async function page(button){
+  if(!valid())return;
+  if(button)button.disabled=true;
+  try{
+   let query=base("id,organization_id,title,created_at,read_at").in("organization_id",filter?[filter]:ids);
+   if(unread)query=query.is("read_at",null);
+   const [result,total]=await Promise.all([withListTimeout(query.order("created_at",{ascending:false}).order("id",{ascending:false}).range(offset,offset+10)),offset?null:withListTimeout(base("id",{count:"exact",head:true}).in("organization_id",ids).is("read_at",null))]);
+   if(!valid())return;
+   if(result.error)throw result.error;
+   if(total&&!total.error){badge.textContent=String(total.count);badge.classList.toggle("hidden",!total.count);}
+   if(!offset)host.replaceChildren();
+   button?.remove();
+   for(const row of result.data.slice(0,10)){
+    const org=memberships.find(x=>x.id===row.organization_id);
+    if(!org||host.querySelector('[data-news="'+row.id+'"]'))continue;
+    const b=el("button",null,"dashboard-notification-item"+(row.read_at?"":" is-unread")),copy=el("span",null,"dashboard-notification-copy");
+    b.dataset.news=row.id;
+    copy.append(el("strong",row.title),el("small",org.name+" · "+new Date(row.created_at).toLocaleString("ko-KR")));
+    b.append(copy,el("span",row.read_at?"보기":"새 알림","dashboard-notification-state"));
+    b.onclick=async()=>{
+     if(!valid()||b.disabled)return;
+     b.disabled=true;
+     try{await openPushNotification(org,row.id);}catch{toast("알림을 열지 못했습니다.");}finally{b.disabled=false;}
+    };
+    host.append(b);
+   }
+   offset+=10;
+   if(result.data.length>10){
+    const more=act("알림 더 보기","button-ghost",()=>page(more));host.append(more);
+   }
+   if(!host.children.length)host.append(el("p",unread?"안 읽은 알림이 없습니다.":"알림이 없습니다.","muted"));
+  }catch(error){
+   if(!valid())return;
+   if(button){button.disabled=false;button.textContent="다시 불러오기";}
+   else listLoadError(host,error,loadDashboardNotifications);
   }
- }finally{load.finish();}
+ }
+ await page();
 }
 function renderOrganizations() {
   const grid = $("org-grid"); grid.replaceChildren();
@@ -1074,7 +1141,7 @@ function renderOrganizations() {
   $("empty-state").classList.toggle("hidden",!isEmpty);
   $(isEmpty?"empty-create-slot":"dashboard-create-slot").append($("new-org-btn"));
   memberships.forEach(org => {
-    const card = document.createElement("button"); card.className = "org-card";
+    const card = document.createElement("button"); card.className = "org-card";card.dataset.org=org.id;
     const top = document.createElement("div"); top.className = "org-card-top";
     const logo = document.createElement("span"); logo.className = "org-logo"; setOrgLogo(logo, org);
     const role = document.createElement("span"); role.className = "role-pill";
@@ -1083,6 +1150,7 @@ function renderOrganizations() {
     const title = document.createElement("h3"); title.textContent = org.name;
     card.append(top,title); card.addEventListener("click", () => openOrganization(org)); grid.append(card);
   });
+  arrangeHome();
 }
 
 function orderedModuleKeys(keys,storedOrder){
@@ -1151,7 +1219,60 @@ function openEducationCard(key){
  button.click();
  delete button.dataset.section;
 }
+function personalStore(user,scope){
+ try{return JSON.parse(localStorage.getItem("momo-personal:"+user+":"+scope))||{};}catch{return {};}
+}
+function savePersonal(user,scope,values){
+ if(!user||user!==currentUserId)return;
+ try{localStorage.setItem("momo-personal:"+user+":"+scope,JSON.stringify({...personalStore(user,scope),...values}));}
+ catch{toast("이 브라우저에서는 설정을 저장할 수 없습니다.");}
+}
+function personalTools(org,cards){
+ const user=currentUserId,prefs=personalStore(user,org.id);
+ const valid=()=>currentUserId===user&&selectedOrg?.id===org.id;
+ const keys=values=>Array.isArray(values)?[...new Set(values.filter(key=>cards.has(key)))]:[];
+ const favorites=new Set(keys(prefs.pinned));
+ let recent=keys(prefs.recent).slice(0,5);
+ const label=key=>cards.get(key).querySelector("h3").textContent;
+ const options=$("pin-options"),edit=$("pin-edit");
+ options.replaceChildren();options.hidden=true;
+ edit.setAttribute("aria-expanded","false");edit.textContent="즐겨찾기 편집";
+ edit.onclick=()=>{
+  options.hidden=!options.hidden;edit.setAttribute("aria-expanded",String(!options.hidden));
+  edit.textContent=options.hidden?"즐겨찾기 편집":"편집 완료";
+ };
+ function paint(){
+  if(!valid())return;
+  const shortcut=key=>act(label(key),"button-ghost",()=>{
+   const card=cards.get(key);
+   if(valid()&&card.isConnected)card.click();
+  });
+  $("pinned").replaceChildren(...[...favorites].map(shortcut));
+  if(!favorites.size)$("pinned").append(el("small","편집을 눌러 자주 쓰는 항목을 선택하세요.","muted"));
+  $("recent-wrap").hidden=!recent.length;
+  $("recent-tools").replaceChildren(...recent.map(shortcut));
+ }
+ for(const [key,card] of cards){
+  const item=el("label"),box=el("input");box.type="checkbox";box.checked=favorites.has(key);
+  item.append(box,document.createTextNode(label(key)));options.append(item);
+  box.onchange=()=>{
+   if(!valid())return;
+   if(box.checked)favorites.add(key);else favorites.delete(key);
+   savePersonal(user,org.id,{pinned:[...favorites]});paint();
+  };
+  const remember=()=>{
+   if(!valid()||!card.isConnected)return;
+   recent=[key,...recent.filter(k=>k!==key)].slice(0,5);
+   savePersonal(user,org.id,{recent});paint();
+  };
+  card.addEventListener("click",remember,true);
+  card.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" ")remember();},true);
+ }
+ $("recent-clear").onclick=()=>{recent=[];savePersonal(user,org.id,{recent});paint();};
+ paint();
+}
 function setupModuleFinder(org,cards){
+ personalTools(org,cards);
  const grid=$("module-grid"),search=$("hub-query"),category=$("hub-category"),mode=$("hub-mode"),reset=$("hub-reset"),add=$("hub-add");
  const groups=new Set(),normalize=s=>s.toLocaleLowerCase().replace(/\s+/g,"");
  const entries=[...cards].map(([key,node])=>{
@@ -1180,11 +1301,11 @@ function setupModuleFinder(org,cards){
   mode.setAttribute("aria-pressed",String(list));
  }
  let list=false;
- try{list=localStorage.getItem("momo-layout")==="list";}catch{}
+ list=personalStore(currentUserId,org.id).list===true;
  layout(list);
  mode.onclick=()=>{
   list=!list;layout(list);
-  try{localStorage.setItem("momo-layout",list?"list":"cards");}catch{}
+  savePersonal(currentUserId,org.id,{list});
  };
  add.hidden=!canManageOrg(org);
  add.onclick=()=>{if(selectedOrg?.id===org.id&&canManageOrg(selectedOrg))$("module-settings-btn").click();};
@@ -3637,7 +3758,7 @@ async function renderAttendance(){
  await load();
 }
 
-$("back-btn").addEventListener("click",()=>showView("dashboard-view"));
+$("back-btn").addEventListener("click",()=>{showView("dashboard-view");loadDashboardNotifications();});
 $("new-org-btn").addEventListener("click",()=>{
  if($("org-dialog").open)return;
  organizationModuleChoices.clear();
