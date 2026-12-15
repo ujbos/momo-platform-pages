@@ -5345,6 +5345,11 @@ $("education-admin-btn")?.addEventListener("click",()=>{
    if(fields.some(([, ,type])=>type==="teachers")){const {data,error}=await supabase.from("organization_memberships").select("user_id,role").eq("organization_id",org.id).eq("status","active");if(error)throw error;refs.teachers=(data||[]).filter(m=>["owner","admin","manager","member"].includes(m.role));}
    if(refs.enrollments){refs.students=await read("students");refs.classes=await read("classes");}
    const rows=await read(key);
+   const seats=new Map();
+   if(key==="classes")for(const entry of await read("enrollments")){
+    if(!seats.has(entry.class_id))seats.set(entry.class_id,{enrolled:0,waitlisted:0});
+    if(["enrolled","waitlisted"].includes(entry.status))seats.get(entry.class_id)[entry.status]++;
+   }
    if(!valid()||version!==seq)return;
    const label=(type,value)=>{
     if(options[type])return options[type].find(x=>x[0]===String(value))?.[1]||String(value??"");
@@ -5370,9 +5375,17 @@ $("education-admin-btn")?.addEventListener("click",()=>{
     e.preventDefault();if(!valid()||version!==seq||save.disabled)return;
     const payload={organization_id:org.id};
    for(const [name,,type] of fields){const v=controls[name].value.trim();payload[name]=v===""?null:type==="number"||type==="weekday"?Number(v):type==="month"?v+"-01":type==="datetime-local"?new Date(v).toISOString():v;}
-    if(!confirm("입력한 교육 정보를 저장하시겠습니까?"))return;
+    let question="입력한 교육 정보를 저장하시겠습니까?";
+    if(key==="classes"&&editing){
+     const previous=rows.find(r=>r.id===editing)?.capacity;
+     const count=seats.get(editing)?.enrolled||0;
+     if(payload.capacity!==null&&payload.capacity<count)return toast("등록된 "+count+"명보다 정원을 적게 설정할 수 없습니다.");
+     if(previous!=null&&payload.capacity===null)question="정원 제한을 해제하면 대기자 전원이 등록됩니다. 저장하시겠습니까?";
+     else if(previous!=null&&payload.capacity>previous)question="정원을 "+payload.capacity+"명으로 늘리면 빈자리만큼 대기자가 자동 등록됩니다. 저장하시겠습니까?";
+    }
+    if(!confirm(question))return;
     setBusy(save,true,"저장 중…");
-    try{let q=supabase.from("education_"+key);const {data,error}=await (editing?q.update(payload).eq("organization_id",org.id).eq("id",editing):q.insert(payload)).select("id").single();if(error||!data)throw error||new Error("저장되지 않았습니다.");toast("저장했습니다.");if(valid()&&version===seq)await render(config);}catch(e){toast("저장 실패: "+e.message);}finally{setBusy(save,false);}
+    try{let q=supabase.from("education_"+key);const {data,error}=await (editing?q.update(payload).eq("organization_id",org.id).eq("id",editing):q.insert(payload)).select(key==="enrollments"?"id,status":"id").single();if(error||!data)throw error||new Error("저장되지 않았습니다.");toast(data.status==="waitlisted"?"대기자로 저장했습니다.":"저장했습니다.");if(valid()&&version===seq)await render(config);}catch(e){toast("저장 실패: "+e.message);}finally{setBusy(save,false);}
    };
    if(["classes","enrollments","attendance","assignments"].includes(key)){
     host.append(excelDownloadButton(title+" 엑셀 다운로드",async()=>{
@@ -5389,6 +5402,10 @@ $("education-admin-btn")?.addEventListener("click",()=>{
    for(const row of rows){
     const card=el("section",null,"card");card.style.padding="12px";
     for(const [name,caption,type] of fields)card.append(el("p",caption+": "+label(type,row[name])));
+    if(key==="classes"){
+     const {enrolled,waitlisted}=seats.get(row.id)||{enrolled:0,waitlisted:0};
+     card.append(el("strong","등록 "+enrolled+"명 · 대기 "+waitlisted+"명 · "+(row.capacity==null?"정원 제한 없음":"잔여 "+Math.max(0,row.capacity-enrolled)+"명")));
+    }
     if(key==="students")for(const [kind,caption] of [["guardian","보호자"],["student","학생"]]){
      card.append(act(caption+" 코드 발급","button-ghost",async()=>{
       if(!valid()||version!==seq||!confirm(row.full_name+" "+caption+"용 코드를 새로 발급할까요? 이전 코드는 만료됩니다."))return;
