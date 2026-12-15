@@ -1390,6 +1390,7 @@ async function openOrganization(org,{showSetup=false}={}){
  $("members-permissions-btn").classList.toggle("hidden",!canManageOrg(org));
  $("org-backup-btn")?.classList.toggle("hidden",!canManageOrg(org));
  $("education-admin-btn")?.classList.toggle("hidden",org.organization_type!=="school"||!canManageOrg(org));
+ $("education-family-btn")?.classList.toggle("hidden",org.organization_type!=="school");
  $("module-settings-btn").classList.toggle("hidden",!canConfigureModules(org));
  pendingJoinAlertCount = null;
  $("pending-join-alert").classList.toggle("hidden",!canManageOrg(org));
@@ -5279,7 +5280,7 @@ $("education-admin-btn")?.addEventListener("click",()=>{
  const valid=()=>selectedOrg?.id===org.id&&canManageOrg(selectedOrg)&&dialog.open;
  const configs=[
  ["students","학생관리",[["full_name","학생 이름","text"],["grade","학년·반","text"]]],
- ["classes","수업 시간표",[["title","수업명","text"],["weekday","요일","weekday"],["start_time","시작 시간","time"],["end_time","종료 시간","time"],["room","교실","text"],["capacity","정원","number"]]],
+ ["classes","수업 시간표",[["title","수업명","text"],["weekday","요일","weekday"],["start_time","시작 시간","time"],["end_time","종료 시간","time"],["room","교실","text"],["capacity","정원","number"],["teacher_user_id","담당 강사","teachers"]]],
  ["enrollments","수강 등록",[["student_id","학생","students"],["class_id","수업","classes"],["status","상태","enrollmentStatus"]]],
  ["attendance","수업 출결",[["enrollment_id","수강 학생","enrollments"],["lesson_date","수업 날짜","date"],["status","출결","attendanceStatus"]]],
  ["fees","수강료",[["student_id","학생","students"],["billing_month","청구 월","month"],["amount","수강료","number"],["paid_amount","납부액","number"]]],
@@ -5301,12 +5302,14 @@ $("education-admin-btn")?.addEventListener("click",()=>{
    const [key,title,fields]=config;
    const refs={};
    for(const [, ,type] of fields)if(["students","classes","enrollments","assignments"].includes(type))refs[type]=await read(type);
+   if(fields.some(([, ,type])=>type==="teachers")){const {data,error}=await supabase.from("organization_memberships").select("user_id,role").eq("organization_id",org.id).eq("status","active");if(error)throw error;refs.teachers=(data||[]).filter(m=>["owner","admin","manager","member"].includes(m.role));}
    if(refs.enrollments){refs.students=await read("students");refs.classes=await read("classes");}
    const rows=await read(key);
    if(!valid()||version!==seq)return;
    const label=(type,value)=>{
     if(options[type])return options[type].find(x=>x[0]===String(value))?.[1]||String(value??"");
     const row=refs[type]?.find(x=>x.id===value);
+    if(type==="teachers")return value?accountNickname(value,"강사")+" · "+value.slice(0,8):"미지정";
     if(type==="enrollments"&&row)return label("students",row.student_id)+" / "+label("classes",row.class_id);
     return row?.full_name||row?.title||String(value??"");
    };
@@ -5315,25 +5318,44 @@ $("education-admin-btn")?.addEventListener("click",()=>{
    for(const [name,caption,type] of fields){
     const wrapper=el("label",caption);let input;
     if(options[type]||refs[type]){
-     input=el("select");const list=options[type]||refs[type].map(x=>[x.id,label(type,x.id)]);
+     input=el("select");const list=options[type]||refs[type].map(x=>[type==="teachers"?x.user_id:x.id,label(type,type==="teachers"?x.user_id:x.id)]);
+     if(["teachers"].includes(type)||name==="teacher_user_id"){const none=el("option","담당 강사 선택 (선택 사항)");none.value="";input.append(none);}
      for(const [v,l] of list){const opt=el("option",l);opt.value=v;input.append(opt);}
     }else{input=el("input");input.type=type;if(type==="number"){input.min="0";input.step="1";}}
-    input.required=!["grade","room","instructions","capacity"].includes(name);controls[name]=input;wrapper.append(input);form.append(wrapper);
+    input.required=!["grade","room","instructions","capacity","teacher_user_id"].includes(name);controls[name]=input;wrapper.append(input);form.append(wrapper);
    }
    const save=el("button","저장","button button-primary");save.type="submit";form.append(save);
    const reset=el("button","새로 등록","button button-ghost");reset.type="button";reset.onclick=()=>{editing=null;form.reset();save.textContent="저장";};form.append(reset);host.append(form);
    form.onsubmit=async e=>{
     e.preventDefault();if(!valid()||version!==seq||save.disabled)return;
     const payload={organization_id:org.id};
-    for(const [name,,type] of fields){const v=controls[name].value.trim();payload[name]=v===""?null:type==="number"||type==="weekday"?Number(v):type==="month"?v+"-01":type==="datetime-local"?new Date(v).toISOString():v;}
+   for(const [name,,type] of fields){const v=controls[name].value.trim();payload[name]=v===""?null:type==="number"||type==="weekday"?Number(v):type==="month"?v+"-01":type==="datetime-local"?new Date(v).toISOString():v;}
     if(!confirm("입력한 교육 정보를 저장하시겠습니까?"))return;
     setBusy(save,true,"저장 중…");
     try{let q=supabase.from("education_"+key);const {data,error}=await (editing?q.update(payload).eq("organization_id",org.id).eq("id",editing):q.insert(payload)).select("id").single();if(error||!data)throw error||new Error("저장되지 않았습니다.");toast("저장했습니다.");if(valid()&&version===seq)await render(config);}catch(e){toast("저장 실패: "+e.message);}finally{setBusy(save,false);}
    };
+   if(["classes","enrollments","attendance","assignments"].includes(key)){
+    host.append(excelDownloadButton(title+" 엑셀 다운로드",async()=>{
+     if(!valid()||version!==seq||!confirm("현재 목록을 개인 기기에 저장합니다. 안전하게 보관해 주세요."))return;
+     const sheet=await loadExcelLibrary();
+     if(!valid()||version!==seq)return;
+     const cols=fields.filter(([name])=>name!=="teacher_user_id"&&name!=="instructions");
+     const book=sheet.utils.book_new();
+     sheet.utils.book_append_sheet(book,sheet.utils.aoa_to_sheet([cols.map(f=>f[1]),...rows.map(row=>cols.map(([n,,t])=>String(label(t,row[n]))))]),title);
+     sheet.writeFile(book,"모모_"+title+".xlsx");
+    },toast));
+   }
    host.append(el("h4","등록 기록 ("+rows.length+"건)"));
    for(const row of rows){
     const card=el("section",null,"card");card.style.padding="12px";
     for(const [name,caption,type] of fields)card.append(el("p",caption+": "+label(type,row[name])));
+    if(key==="students")for(const [kind,caption] of [["guardian","보호자"],["student","학생"]]){
+     card.append(act(caption+" 코드 발급","button-ghost",async()=>{
+      if(!valid()||version!==seq||!confirm(row.full_name+" "+caption+"용 코드를 새로 발급할까요? 이전 코드는 만료됩니다."))return;
+      const {data,error}=await supabase.rpc("edu_issue",{o:org.id,s:row.id,k:kind});
+      if(valid()&&version===seq){if(error)toast("발급 실패");else prompt("본인 확인 후 개인적으로 전달하세요. 24시간 내 한 번 사용 가능합니다.",data);}
+     }));
+    }
     if(key==="arrival_logs")card.append(el("p",new Date(row.event_at).toLocaleString("ko-KR")));
     else{const edit=el("button","수정","button button-ghost");edit.type="button";edit.onclick=()=>{editing=row.id;for(const [name,,type] of fields)controls[name].value=type==="month"?String(row[name]||"").slice(0,7):type==="time"?String(row[name]||"").slice(0,5):type==="datetime-local"&&row[name]?new Date(new Date(row[name]).getTime()-new Date(row[name]).getTimezoneOffset()*60000).toISOString().slice(0,16):row[name]??"";save.textContent="수정 저장";form.scrollIntoView({block:"start"});};card.append(edit);}
     host.append(card);
@@ -5342,6 +5364,136 @@ $("education-admin-btn")?.addEventListener("click",()=>{
  }
  for(const config of configs){const b=el("button",config[1],"button button-ghost");b.type="button";b.onclick=()=>render(config);tabs.append(b);}
  const summary=el("button","교육 현황","button button-primary");summary.type="button";summary.onclick=async()=>{const version=++seq;host.replaceChildren(el("p","집계 중…"));try{const keys=["students","classes","enrollments","fees","assignments","arrival_logs"];const results=await Promise.all(keys.map(key=>supabase.from("education_"+key).select("id",{count:"exact",head:true}).eq("organization_id",org.id)));if(!valid()||version!==seq)return;host.replaceChildren(el("h3","교육기관 현황"));results.forEach((r,i)=>host.append(el("p",["학생","수업","수강 등록 기록","수강료 기록","숙제","등하원 기록"][i]+": "+(r.error?"조회 실패":r.count+"건"))));}catch(e){if(valid()&&version===seq)host.replaceChildren(el("p","집계 실패: "+e.message));}};tabs.prepend(summary);
+ async function approvals(){
+  const v=++seq;
+  host.replaceChildren(el("p","신청을 확인하고 있습니다."));
+  try{
+   const students=await read("students"),list=el("div");
+   for(const [key,col,title] of [["guardian_links","guardian_user_id","보호자"],["student_accounts","user_id","학생"]]){
+    for(const r of await read(key)){
+     if(!["pending","approved"].includes(r.status))continue;
+     const name=students.find(x=>x.id===r.student_id)?.full_name;
+     if(!name)continue;
+     const desc=name+" · "+title+" 신청자 "+accountNickname(r[col])+" ("+r[col]+")";
+     const item=el("section",null,"card");item.append(el("p",desc));
+     for(const [status,caption] of r.status==="approved"?[["revoked","승인 철회"]]:[["approved","승인"],["rejected","거절"]]){
+      item.append(act(caption,"button-ghost",async()=>{
+       if(!valid()||v!==seq||!confirm(desc+"\n계정과 관계를 직접 확인했으며 "+caption+"하시겠습니까?"))return;
+       const {error}=await supabase.from("education_"+key).update({status,reviewed_at:new Date().toISOString(),reviewed_by:currentUserId}).eq("organization_id",org.id).eq("id",r.id).eq("student_id",r.student_id).eq("requested_at",r.requested_at).eq("status",r.status).select("id").single();
+       if(error)toast("처리 실패 · 신청 상태를 확인하세요.");
+       if(valid()&&v===seq)approvals();
+      }));
+     }
+     list.append(item);
+    }
+   }
+   if(valid()&&v===seq)host.replaceChildren(list.children.length?list:el("p","연결 신청이 없습니다."));
+  }catch{if(valid()&&v===seq)host.replaceChildren(el("p","신청 조회 실패"));}
+ }
+ tabs.prepend(act("계정 승인·철회","button-ghost",approvals));
+ dialog.addEventListener("close",()=>{seq++;host.replaceChildren();tabs.replaceChildren();},{once:true});
  if(openModuleDialog(dialog))summary.click();
 });
 $("education-admin-close")?.addEventListener("click",()=>closeModuleDialog($("education-admin-dialog")));
+
+$("education-family-btn")?.addEventListener("click",async()=>{
+ const org=selectedOrg,dialog=$("education-family-dialog"),host=$("education-family-content"),viewer=currentUserId;
+ if(!org||org.organization_type!=="school"||!viewer)return;
+ const valid=()=>selectedOrg?.id===org.id&&currentUserId===viewer&&dialog.open;
+ let channel=null,sequence=0;
+ const text=(tag,value,cls)=>el(tag,value==null?"":String(value),cls);
+ const showError=()=>host.replaceChildren(text("p","교육 정보를 불러오지 못했습니다. 잠시 후 다시 시도해 주세요.","message"));
+ async function load(){
+  const version=++sequence;host.replaceChildren(text("p","교육 정보를 확인하고 있습니다.","muted"));
+  try{
+   const [guardianResult,studentResult]=await Promise.all([
+    supabase.from("education_guardian_links").select("student_id,status,relationship").eq("organization_id",org.id).eq("guardian_user_id",viewer),
+    supabase.from("education_student_accounts").select("student_id,status").eq("organization_id",org.id).eq("user_id",viewer)
+   ]);
+   if(guardianResult.error)throw guardianResult.error;if(studentResult.error)throw studentResult.error;
+   if(!valid()||version!==sequence)return;
+   const section=(title)=>{const s=text("section",null,"card");s.style.cssText="padding:14px;margin:12px 0";s.append(text("h3",title));return s;};
+   const parent=section("학부모·보호자 연결");
+   const requestForm=document.createElement("form");requestForm.style.cssText="display:grid;grid-template-columns:1fr;gap:8px;align-items:end";
+   const codeLabel=text("label","교육기관에서 받은 학부모 연결 코드");const code=document.createElement("input");code.required=true;code.maxLength=20;code.autocomplete="off";code.placeholder="연결 코드";codeLabel.append(code);
+   const relationLabel=text("label","학생과의 관계");const relation=document.createElement("select");for(const [v,l] of [["parent","학부모"],["guardian","보호자"],["other_caregiver","기타 보호자"]]){const o=text("option",l);o.value=v;relation.append(o);}relationLabel.append(relation);
+   const request=document.createElement("button");request.type="submit";request.className="button button-primary";request.textContent="연결 신청";requestForm.append(codeLabel,relationLabel,request);
+   const parentStatus=text("p",null,"message");parentStatus.setAttribute("role","status");requestForm.onsubmit=async e=>{e.preventDefault();if(!valid())return;request.disabled=true;parentStatus.textContent="신청 중…";try{const {error}=await supabase.rpc("education_claim_guardian",{p_organization_id:org.id,p_code:code.value.trim(),p_relationship:relation.value});if(error)throw error;parentStatus.textContent="연결 신청을 보냈습니다. 교육기관 승인 후 자녀 정보를 볼 수 있습니다.";code.value="";await load();}catch(err){parentStatus.textContent="신청하지 못했습니다. 코드를 확인하거나 교육기관에 문의해 주세요.";}finally{request.disabled=false;}};
+   parent.append(requestForm,parentStatus);
+   const links=guardianResult.data||[],approved=links.filter(x=>x.status==="approved");
+   for(const link of links.filter(x=>x.status!=="approved"))parent.append(text("p",link.status==="pending"?"연결 신청이 승인 대기 중입니다.":"연결 신청 상태: "+link.status,"muted"));
+   if(approved.length){
+    const ids=approved.map(x=>x.student_id);
+    const {data:children,error:childError}=await supabase.from("education_students").select("id,full_name,grade").eq("organization_id",org.id).in("id",ids);
+    if(childError)throw childError;
+    const [enrollmentResult,arrivalResult]=await Promise.all([
+     supabase.from("education_enrollments").select("id,student_id,class_id,status").eq("organization_id",org.id).in("student_id",ids),
+     supabase.from("education_arrival_logs").select("id,student_id,event_type,event_at").eq("organization_id",org.id).in("student_id",ids).order("event_at",{ascending:false}).limit(40)
+    ]);
+    if(enrollmentResult.error)throw enrollmentResult.error;if(arrivalResult.error)throw arrivalResult.error;
+    const enrolled=(enrollmentResult.data||[]).filter(x=>x.status==="enrolled"),classIds=[...new Set(enrolled.map(x=>x.class_id))];
+    const [classResult,attendanceResult,assignmentResult,submissionResult]=await Promise.all([
+     classIds.length?supabase.from("education_classes").select("id,title,weekday,start_time,end_time,room").eq("organization_id",org.id).in("id",classIds):Promise.resolve({data:[],error:null}),
+     enrolled.length?supabase.from("education_attendance").select("id,enrollment_id,lesson_date,status").eq("organization_id",org.id).in("enrollment_id",enrolled.map(x=>x.id)).order("lesson_date",{ascending:false}).limit(100):Promise.resolve({data:[],error:null}),
+     classIds.length?supabase.from("education_assignments").select("id,class_id,title,instructions,due_date").eq("organization_id",org.id).in("class_id",classIds).order("due_date"):Promise.resolve({data:[],error:null}),
+     enrolled.length?supabase.from("education_submissions").select("id,assignment_id,enrollment_id,submitted_at").eq("organization_id",org.id).in("enrollment_id",enrolled.map(x=>x.id)):Promise.resolve({data:[],error:null})
+    ]);
+    for(const r of [classResult,attendanceResult,assignmentResult,submissionResult])if(r.error)throw r.error;
+    const classes=classResult.data||[],attendance=attendanceResult.data||[],assignments=assignmentResult.data||[],submissions=submissionResult.data||[];
+    for(const child of children||[]){
+     const card=section(child.full_name+(child.grade?" · "+child.grade:""));
+     card.append(text("h4","수강 수업"));const own=enrolled.filter(x=>x.student_id===child.id);
+     if(!own.length)card.append(text("p","등록된 수업이 없습니다.","muted"));
+     for(const item of own){const c=classes.find(x=>x.id===item.class_id);if(c)card.append(text("p",c.title+" · "+["월","화","수","목","금","토","일"][Number(c.weekday)-1]+"요일 · "+String(c.start_time||"").slice(0,5)+(c.room?" · "+c.room:"")));}
+     const att=attendance.filter(x=>own.some(e=>e.id===x.enrollment_id));card.append(text("h4","최근 출결"));
+     if(!att.length)card.append(text("p","출결 기록이 없습니다.","muted"));else att.slice(0,8).forEach(x=>card.append(text("p",x.lesson_date+" · "+({present:"출석",absent:"결석",late:"지각",early_leave:"조퇴"}[x.status]||x.status))));
+     card.append(text("h4","숙제 및 제출"));const work=assignments.filter(x=>own.some(e=>e.class_id===x.class_id));
+     if(!work.length)card.append(text("p","등록된 숙제가 없습니다.","muted"));else work.slice(0,12).forEach(x=>{const sub=submissions.find(s=>s.assignment_id===x.id&&own.some(e=>e.id===s.enrollment_id));card.append(text("p",x.title+(x.due_date?" · 제출기한 "+x.due_date:"")+(sub?" · 제출 완료":" · 미제출")));});
+     card.append(text("h4","등·하원 기록"));const logs=(arrivalResult.data||[]).filter(x=>x.student_id===child.id).slice(0,5);
+     if(!logs.length)card.append(text("p","최근 등·하원 기록이 없습니다.","muted"));else logs.forEach(x=>card.append(text("p",new Date(x.event_at).toLocaleString("ko-KR")+" · "+(x.event_type==="arrival"?"등원":"하원"))));
+     parent.append(card);
+    }
+    if(channel){await supabase.removeChannel(channel);channel=null;}
+    if(!valid()||version!==sequence)return;
+    channel=supabase.channel("education-arrivals-"+org.id+"-"+viewer).on("postgres_changes",{event:"INSERT",schema:"public",table:"education_arrival_logs",filter:"organization_id=eq."+org.id},payload=>{
+     const log=payload.new;if(version!==sequence||!valid()||!ids.includes(log.student_id))return;
+     const child=(children||[]).find(x=>x.id===log.student_id);const event=log.event_type==="arrival"?"등원":"하원";
+     const message=(child?.full_name||"자녀")+" 학생이 "+event+"했습니다.";
+     const status=text("p",message,"message");status.setAttribute("role","status");host.prepend(status);
+     if("Notification" in window&&Notification.permission==="granted")new Notification("모모 등하원 알림",{body:"새 등하원 기록이 있습니다."});
+    }).subscribe();
+   }
+   const student=section("학생 계정 연결 및 숙제 제출");
+   const studentForm=document.createElement("form");studentForm.style.cssText="display:flex;gap:8px;flex-wrap:wrap";const studentCode=document.createElement("input");studentCode.required=true;studentCode.maxLength=20;studentCode.autocomplete="off";studentCode.placeholder="학생 계정 연결 코드";const claim=document.createElement("button");claim.type="submit";claim.className="button button-primary";claim.textContent="학생 계정 연결 신청";studentForm.append(studentCode,claim);const studentStatus=text("p",null,"message");
+   studentForm.onsubmit=async e=>{e.preventDefault();claim.disabled=true;studentStatus.textContent="신청 중…";try{const {error}=await supabase.rpc("education_claim_student",{p_organization_id:org.id,p_code:studentCode.value.trim()});if(error)throw error;studentStatus.textContent="학생 계정 연결을 신청했습니다. 교육기관 승인 후 숙제를 제출할 수 있습니다.";studentCode.value="";await load();}catch{studentStatus.textContent="신청하지 못했습니다. 코드를 확인하거나 교육기관에 문의해 주세요.";}finally{claim.disabled=false;}};
+   student.append(text("p","내 계정 확인 번호 · "+viewer),studentForm,studentStatus);for(const account of studentResult.data||[])student.append(text("p",account.status==="approved"?"학생 계정이 승인되었습니다.":"학생 계정 연결 승인 대기 중입니다.","muted"));
+   const activeAccount=(studentResult.data||[]).find(x=>x.status==="approved");
+   if(activeAccount){const {data:enrollments,error}=await supabase.from("education_enrollments").select("id,class_id,status").eq("organization_id",org.id).eq("student_id",activeAccount.student_id).eq("status","enrolled");if(error)throw error;const ids=[...(enrollments||[]).map(x=>x.class_id)];
+    if(ids.length){const {data:assignments,error:assignmentError}=await supabase.from("education_assignments").select("id,class_id,title,instructions,due_date").eq("organization_id",org.id).in("class_id",ids).order("due_date");if(assignmentError)throw assignmentError;
+     const select=document.createElement("select");select.required=true;select.append(new Option("제출할 숙제 선택",""));(assignments||[]).forEach(a=>select.append(new Option(a.title+(a.due_date?" · "+a.due_date:""),a.id)));
+     const content=document.createElement("textarea");content.required=true;content.maxLength=5000;content.placeholder="숙제 내용을 입력하세요.";const form=document.createElement("form");form.style.cssText="display:grid;gap:8px;margin-top:12px";form.append(select,content);const submit=document.createElement("button");submit.type="submit";submit.className="button button-primary";submit.textContent="숙제 제출";form.append(submit);const submitStatus=text("p",null,"message");form.onsubmit=async e=>{e.preventDefault();const assignment=(assignments||[]).find(a=>a.id===select.value);const enrollment=(enrollments||[]).find(x=>x.class_id===assignment?.class_id);if(!assignment||!enrollment)return;submit.disabled=true;try{const {error}=await supabase.from("education_submissions").insert({organization_id:org.id,assignment_id:assignment.id,enrollment_id:enrollment.id,content:content.value.trim(),submitted_at:new Date().toISOString()});if(error)throw error;submitStatus.textContent="숙제를 제출했습니다.";content.value="";}catch(err){submitStatus.textContent="제출하지 못했습니다: "+err.message;}finally{submit.disabled=false;}};student.append(form,submitStatus);
+    }else student.append(text("p","등록된 수업이 없습니다.","muted"));
+   }
+   const teacher=section("내 담당 수업");
+   const {data:courses,error:courseError}=await supabase.from("education_classes").select("id,title").eq("organization_id",org.id).eq("teacher_user_id",viewer);
+   if(courseError)throw courseError;
+   for(const course of courses){
+    teacher.append(text("h4",course.title));
+    const {data:roster,error}=await supabase.from("education_enrollments").select("id,student_id").eq("organization_id",org.id).eq("class_id",course.id).eq("status","enrolled");
+    if(error)throw error;
+    if(!roster.length){teacher.append(text("p","등록 학생 없음"));continue;}
+    const names=await supabase.from("education_students").select("id,full_name").eq("organization_id",org.id).in("id",roster.map(x=>x.student_id));
+    const answers=await supabase.from("education_submissions").select("enrollment_id,content").eq("organization_id",org.id).in("enrollment_id",roster.map(x=>x.id));
+    if(names.error||answers.error)throw Error();
+    for(const entry of roster){
+     teacher.append(text("strong",names.data.find(x=>x.id===entry.student_id)?.full_name));
+     answers.data.filter(x=>x.enrollment_id===entry.id).forEach(x=>teacher.append(text("p",x.content)));
+    }
+   }
+   if(valid()&&version===sequence)host.replaceChildren(parent,student,...(courses.length?[teacher]:[]));
+  }catch(error){if(valid()&&version===sequence)showError(error);}
+ }
+ dialog.addEventListener("close",()=>{sequence++;host.replaceChildren();if(channel)supabase.removeChannel(channel);channel=null;},{once:true});
+ if(openModuleDialog(dialog))await load();
+});
+$("education-family-close")?.addEventListener("click",()=>closeModuleDialog($("education-family-dialog")));
