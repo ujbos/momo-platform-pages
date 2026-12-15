@@ -76,6 +76,7 @@
             <summary>모임 설정</summary>
             <div class="workspace-settings-actions">
               <button id="members-permissions-btn" data-member-terms class="button button-ghost hidden" type="button">회원 권한 관리</button>
+              <button id="org-backup-btn" class="button button-ghost hidden" type="button">기초 데이터 백업</button>
               <button id="module-settings-btn" class="button button-ghost hidden" type="button">관리항목 설정</button>
               <button id="org-settings-btn" class="button button-ghost hidden" type="button">단체 설정</button>
             </div>
@@ -275,7 +276,7 @@
     </div>
   </section>
   <div id="toast" class="toast" role="status"></div>
-  <script type="module" src="./app.js?v=20261215-attendance-rank"></script>
+  <script type="module" src="./app.js?v=20261215-core-backup"></script>
 <script>document.getElementById("show-password").addEventListener("change",function(){document.getElementById("password").type=this.checked?"text":"password";});document.getElementById("auth-form").addEventListener("submit",function(){document.getElementById("show-password").checked=false;document.getElementById("password").type="password";});</script>
 </body>
 </html>
