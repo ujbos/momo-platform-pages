@@ -5455,13 +5455,31 @@ $("education-family-btn")?.addEventListener("click",async()=>{
     }
     if(channel){await supabase.removeChannel(channel);channel=null;}
     if(!valid()||version!==sequence)return;
+    const connection=text("p","등하원 알림 연결 중…","muted");
+    connection.setAttribute("role","status");
+    parent.prepend(connection);
+    const seen=new Set(arrivalResult.data.map(row=>row.id));
     channel=supabase.channel("education-arrivals-"+org.id+"-"+viewer).on("postgres_changes",{event:"INSERT",schema:"public",table:"education_arrival_logs",filter:"organization_id=eq."+org.id},payload=>{
      const log=payload.new;if(version!==sequence||!valid()||!ids.includes(log.student_id))return;
+     if(log.id&&seen.has(log.id))return;
+     if(log.id)seen.add(log.id);
      const child=(children||[]).find(x=>x.id===log.student_id);const event=log.event_type==="arrival"?"등원":"하원";
      const message=(child?.full_name||"자녀")+" 학생이 "+event+"했습니다.";
      const status=text("p",message,"message");status.setAttribute("role","status");host.prepend(status);
-     if("Notification" in window&&Notification.permission==="granted")new Notification("모모 등하원 알림",{body:"새 등하원 기록이 있습니다."});
-    }).subscribe();
+     if(window.Notification?.permission==="granted"){
+      const notify=async()=>{
+       const registration=await navigator.serviceWorker?.getRegistration("./");
+       if(!valid()||version!==sequence)return;
+       const options={body:"새 등하원 기록이 있습니다."};
+       if(registration?.showNotification)await registration.showNotification("모모 등하원 알림",options);
+       else new Notification("모모 등하원 알림",options);
+      };
+      notify().catch(()=>{connection.textContent="기기 알림을 표시하지 못했습니다. 이 화면에서 기록을 확인하세요.";});
+     }
+    }).subscribe(state=>{
+     if(!valid()||version!==sequence)return;
+     connection.textContent=state==="SUBSCRIBED"?"이 화면을 열어 두면 등하원 알림이 표시됩니다.":"알림 연결이 끊겼습니다. 화면을 다시 열어 최신 기록을 확인하세요.";
+    });
    }
    const student=section("학생 계정 연결 및 숙제 제출");
    const studentForm=document.createElement("form");studentForm.style.cssText="display:flex;gap:8px;flex-wrap:wrap";const studentCode=document.createElement("input");studentCode.required=true;studentCode.maxLength=20;studentCode.autocomplete="off";studentCode.placeholder="학생 계정 연결 코드";const claim=document.createElement("button");claim.type="submit";claim.className="button button-primary";claim.textContent="학생 계정 연결 신청";studentForm.append(studentCode,claim);const studentStatus=text("p",null,"message");
