@@ -1,0 +1,31 @@
+begin;
+do $$
+declare o uuid:=gen_random_uuid();g uuid:=gen_random_uuid();s uuid:=gen_random_uuid();b uuid:=gen_random_uuid(); c uuid:=gen_random_uuid();e uuid:=gen_random_uuid();r jsonb; dt timestamptz:=date_trunc('minute',now())+interval '2 days';
+begin
+insert into auth.users(id) values(g);
+insert into organizations(id,name,slug,organization_type) values(o,'가상교육검사','qa-'||o,'school');
+insert into organization_memberships(organization_id,user_id,role,status) values(o,g,'member','active');
+insert into education_students(id,organization_id,full_name) values(s,o,'가상A'),(b,o,'가상B');
+insert into education_guardian_links(organization_id,guardian_user_id,student_id,status) values(o,g,s,'approved');
+insert into education_fees(organization_id,student_id,billing_month,amount,paid_amount) values(o,s,'2026-01-01',50000,30000),(o,b,'2026-01-01',90000,0);
+insert into education_classes(id,organization_id,title) values(c,o,'가상수업');
+insert into education_enrollments(id,organization_id,student_id,class_id,status) values(e,o,s,c,'enrolled');
+insert into education_attendance(organization_id,enrollment_id,lesson_date,status) values(o,e,(now() at time zone 'Asia/Seoul')::date,'present');
+insert into education_grades(organization_id,enrollment_id,title,score,max_score) values(o,e,'시험',80,100);
+set local role authenticated;
+perform set_config('request.jwt.claim.sub',g::text,true);
+r:=edu_family_details(o,s,dt);
+if r#>>'{fees,0,remaining}' is distinct from '20000' or jsonb_array_length(r->'fees')<>1 or r#>>'{attendance,present}' is distinct from '1' or r#>>'{appointments,0,state}' is distinct from 'pending' or (r#>>'{grades,0,score}')::numeric is distinct from 80 then raise exception 'summary';end if;
+begin perform edu_family_details(o,b);raise exception 'leak';exception when insufficient_privilege then null;end;
+begin perform edu_family_details(o,s,dt);raise exception 'duplicate allowed';exception when raise_exception then if sqlerrm not like '기존%' then raise;end if;end;
+reset role;
+update education_consultations set status='confirmed',content='private-note' where organization_id=o;
+set local role authenticated;
+r:=edu_family_details(o,s);
+if r#>>'{appointments,0,state}' is distinct from 'confirmed' or r::text like '%private-note%' then raise exception 'confirmation';end if;
+reset role;
+update education_guardian_links set status='revoked' where organization_id=o;
+set local role authenticated;
+begin perform edu_family_details(o,s);raise exception 'revoked';exception when insufficient_privilege then null;end;
+end $$;
+rollback;

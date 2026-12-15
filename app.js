@@ -1094,6 +1094,25 @@ function orderedModuleKeys(keys,storedOrder){
  return result.concat([...remaining]);
 }
 
+function upcomingLessons(course,now=new Date()){
+ const day=Number(course.weekday);
+ if(!Number.isInteger(day)||day<1||day>7||!course.start_time)return [];
+ const local=new Date(now.getTime()+9*3600000);
+ const slot=new Date(local.toISOString().slice(0,10)+"T"+course.start_time.slice(0,5)+":00Z");
+ if(!Number.isFinite(+slot))return [];
+ slot.setUTCDate(slot.getUTCDate()+(day-local.getUTCDay()+7)%7);
+ if(slot<local)slot.setUTCDate(slot.getUTCDate()+7);
+ return Array.from({length:4},(_,i)=>new Date(+slot+i*604800000).toISOString().slice(0,10));
+}
+function lessonPreview(course){
+ const dates=upcomingLessons(course);
+ if(!dates.length)return;
+ const panel=el("details");
+ panel.append(el("summary","다음 수업 4회 · 한국 시간"));
+ for(const date of dates)panel.append(el("p",date+" "+course.start_time.slice(0,5)));
+ panel.append(el("small","주간 시간표 기준입니다. 휴강·공휴일은 별도로 확인하세요."));
+ return panel;
+}
 function educationKeys(org){
  return org?.eduKeys??(org?.organization_type==="school"?Object.keys(educationModules):[]);
 }
@@ -5359,6 +5378,10 @@ $("education-admin-btn")?.addEventListener("click",()=>{
     return row?.full_name||row?.title||String(value??"");
    };
    host.replaceChildren(el("h3",title));
+   if(key==="consultations"){
+    rows.sort((a,b)=>Number(b.status==="pending")-Number(a.status==="pending")||Date.parse(a.appointment_at)-Date.parse(b.appointment_at));
+    host.append(el("p","승인 대기 "+rows.filter(r=>r.status==="pending").length+"건 · 수정에서 상태를 확정 또는 취소로 변경하세요. 상담 내용은 관리자만 볼 수 있습니다."));
+   }
    const form=el("form");const controls={};let editing=null;
    for(const [name,caption,type] of fields){
     const wrapper=el("label",caption);let input;
@@ -5401,8 +5424,9 @@ $("education-admin-btn")?.addEventListener("click",()=>{
    host.append(el("h4","등록 기록 ("+rows.length+"건)"));
    for(const row of rows){
     const card=el("section",null,"card");card.style.padding="12px";
-    for(const [name,caption,type] of fields)card.append(el("p",caption+": "+label(type,row[name])));
+    for(const [name,caption,type] of fields)card.append(el("p",caption+": "+(type==="datetime-local"&&row[name]?new Date(row[name]).toLocaleString("ko-KR"):label(type,row[name]))));
     if(key==="classes"){
+     const preview=lessonPreview(row);if(preview)card.append(preview);
      const {enrolled,waitlisted}=seats.get(row.id)||{enrolled:0,waitlisted:0};
      card.append(el("strong","등록 "+enrolled+"명 · 대기 "+waitlisted+"명 · "+(row.capacity==null?"정원 제한 없음":"잔여 "+Math.max(0,row.capacity-enrolled)+"명")));
     }
@@ -5508,6 +5532,51 @@ $("education-family-btn")?.addEventListener("click",async()=>{
      if(!work.length)card.append(text("p","등록된 숙제가 없습니다.","muted"));else work.slice(0,12).forEach(x=>{const sub=submissions.find(s=>s.assignment_id===x.id&&own.some(e=>e.id===s.enrollment_id));card.append(text("p",x.title+(x.due_date?" · 제출기한 "+x.due_date:"")+(sub?" · 제출 완료":" · 미제출")));});
      card.append(text("h4","등·하원 기록"));const logs=(arrivalResult.data||[]).filter(x=>x.student_id===child.id).slice(0,5);
      if(!logs.length)card.append(text("p","최근 등·하원 기록이 없습니다.","muted"));else logs.forEach(x=>card.append(text("p",new Date(x.event_at).toLocaleString("ko-KR")+" · "+(x.event_type==="arrival"?"등원":"하원"))));
+     for(const item of own){
+      const course=classes.find(x=>x.id===item.class_id);
+      const preview=course&&lessonPreview(course);
+      if(preview){preview.firstChild.textContent=course.title+" · "+preview.firstChild.textContent;card.append(preview);}
+     }
+     const info=text("section");
+     const active=()=>valid()&&version===sequence;
+     function showDetails(details){
+      info.replaceChildren(text("h4","학습 리포트"));
+      const counts=details.attendance;
+      info.append(text("p",counts?"최근 30일 · 출석 "+(counts.present||0)+"회 · 지각 "+(counts.late||0)+"회 · 조퇴 "+(counts.early_leave||0)+"회 · 결석 "+(counts.absent||0)+"회":"최근 30일 표시할 출결이 없습니다."));
+      if(details.grades?.length){
+       info.append(text("strong","최근 평가"));
+       for(const grade of details.grades)info.append(text("p",grade.title+" · "+grade.score+" / "+grade.max_score+"점"));
+      }
+      if(details.fees?.length){
+       info.append(text("h4","수강료 납부 안내"),text("small","등록 내역 기준입니다. 이미 납부했다면 반영 여부를 확인해 주세요."));
+       for(const fee of details.fees)info.append(text("p",fee.month.slice(0,7)+" · 남은 금액 "+Number(fee.remaining).toLocaleString("ko-KR")+"원"));
+      }
+      if(!details.records)return;
+      info.append(text("h4","상담 예약 · 한국 시간"));
+      const states={pending:"승인 대기",confirmed:"예약 확정",completed:"상담 완료",cancelled:"취소"};
+      for(const row of details.appointments||[])info.append(text("p",new Date(row.at).toLocaleString("ko-KR",{timeZone:"Asia/Seoul"})+" · "+states[row.state]));
+      const form=document.createElement("form"),label=text("label","희망 일시 (90일 이내)"),date=document.createElement("input"),result=text("p","","message");
+      result.setAttribute("role","status");
+      date.type="datetime-local";date.required=true;date.style.cssText="font-size:16px;width:100%;min-height:44px";
+      const send=text("button","상담 신청","button button-primary");send.type="submit";
+      label.append(date);form.append(label,send,result);info.append(form,text("small","관리자가 승인하면 예약이 확정됩니다."));
+      form.onsubmit=async event=>{
+       event.preventDefault();
+       if(!active()||send.disabled)return;
+       send.disabled=true;
+       try{
+        const {data,error}=await supabase.rpc("edu_family_details",{org:org.id,child:child.id,requested:new Date(date.value+"+09:00").toISOString()});
+        if(error)throw error;
+        if(active())showDetails(data);
+       }catch{result.textContent="신청하지 못했습니다. 기존 신청과 희망 일시를 확인해 주세요.";}
+       finally{send.disabled=false;}
+      };
+     }
+     const detail=await supabase.rpc("edu_family_details",{org:org.id,child:child.id});
+     if(!active())return;
+     if(detail.error||!detail.data)info.append(text("p","추가 정보를 불러오지 못했습니다."));
+     else showDetails(detail.data);
+     card.append(info);
      parent.append(card);
     }
     if(channel){await supabase.removeChannel(channel);channel=null;}
