@@ -1151,6 +1151,45 @@ function openEducationCard(key){
  button.click();
  delete button.dataset.section;
 }
+function setupModuleFinder(org,cards){
+ const grid=$("module-grid"),search=$("hub-query"),category=$("hub-category"),mode=$("hub-mode"),reset=$("hub-reset"),add=$("hub-add");
+ const groups=new Set(),normalize=s=>s.toLocaleLowerCase().replace(/\s+/g,"");
+ const entries=[...cards].map(([key,node])=>{
+  const group=moduleCategories[key]||(key.startsWith("custom:")?"직접 만든 항목":"기타");
+  groups.add(group);
+  return {node,group,search:normalize([group,node.textContent,...(moduleInfo[key]||[])].join(" "))};
+ });
+ search.value="";
+ category.replaceChildren(new Option("전체 분류",""),...[...groups].sort().map(g=>new Option(g,g)));
+ function update(){
+  const term=normalize(search.value);
+  let count=0;
+  for(const item of entries){
+   item.node.hidden=!!((category.value&&category.value!==item.group)||!item.search.includes(term));
+   if(!item.node.hidden)count++;
+  }
+  reset.hidden=!term&&!category.value;
+  for(const item of grid.querySelectorAll("details"))item.hidden=!reset.hidden;
+  $("hub-result").textContent=count?count+"개 표시 / 전체 "+entries.length+"개":entries.length?"일치하는 항목이 없습니다.":"사용 중인 항목이 없습니다.";
+ }
+ search.oninput=category.onchange=update;
+ reset.onclick=()=>{category.value=search.value="";update();search.focus();};
+ function layout(list){
+  grid.classList.toggle("hub-list",list);
+  mode.textContent=list?"카드 보기":"목록 보기";
+  mode.setAttribute("aria-pressed",String(list));
+ }
+ let list=false;
+ try{list=localStorage.getItem("momo-layout")==="list";}catch{}
+ layout(list);
+ mode.onclick=()=>{
+  list=!list;layout(list);
+  try{localStorage.setItem("momo-layout",list?"list":"cards");}catch{}
+ };
+ add.hidden=!canManageOrg(org);
+ add.onclick=()=>{if(selectedOrg?.id===org.id&&canManageOrg(selectedOrg))$("module-settings-btn").click();};
+ update();
+}
 async function renderOrganizationModules(org){
  const [{data:rows,error},{data:customRows,error:customError}]=await Promise.all([
   supabase.from("organization_modules").select("module_key,enabled,settings").eq("organization_id",org.id).order("module_key"),
@@ -1203,6 +1242,7 @@ async function renderOrganizationModules(org){
   }
   grid.append(planned);
  }
+ setupModuleFinder(org,cards);
  if(error||customError)grid.append(el("p","관리항목을 불러오지 못했습니다. 새로고침 후 다시 시도해 주세요.","message"));
 }
 async function loadOrganizationNotificationPreferences() {
@@ -1459,9 +1499,9 @@ async function openOrganization(org,{showSetup=false}={}){
  pendingJoinAlertCount = null;
  $("pending-join-alert").classList.toggle("hidden",!canManageOrg(org));
  if (pendingJoinAlertTimer) clearInterval(pendingJoinAlertTimer);
- await Promise.all([loadManagerPermissionState(org),refreshNicknameDirectory(org)]);
+ await Promise.all([loadManagerPermissionState(org),refreshNicknameDirectory(org),renderOrganizationModules(org)]);
  if(selectedOrg?.id!==org.id)return;
- await renderOrganizationModules(org);showView("workspace-view");
+ showView("workspace-view");
  await refreshPendingJoinAlert(false);
  pendingJoinAlertTimer = setInterval(() => {
    if (selectedOrg?.id === org.id && !$("workspace-view").classList.contains("hidden")) {
@@ -5385,7 +5425,8 @@ $("education-admin-btn")?.addEventListener("click",()=>{
  const tabs=$("education-admin-tabs");tabs.replaceChildren();host.replaceChildren();
  const read=key=>loadPagedRows(()=>supabase.from("education_"+key).select("*").eq("organization_id",org.id).order("id"));
  let seq=0;
- async function render(config){
+ async function render(config,preset={}){
+  for(const b of tabs.children)b.setAttribute("aria-pressed",String(b.dataset.page===config[0]));
   const version=++seq;host.replaceChildren(el("p","불러오는 중…"));
   try{
    const [key,title,fields]=config;
@@ -5510,6 +5551,9 @@ $("education-admin-btn")?.addEventListener("click",()=>{
     }else{input=el("input");input.type=type;if(type==="number"){input.min=name==="capacity"?"1":"0";input.step="1";}}
     input.required=!["grade","room","instructions","capacity","instructor_user_id"].includes(name);controls[name]=input;wrapper.append(input);form.append(wrapper);
    }
+   for(const [name,value] of Object.entries(preset)){
+    if(controls[name])controls[name].value=value;
+   }
    const save=el("button","저장","button button-primary");save.type="submit";form.append(save);
    const reset=el("button","새로 등록","button button-ghost");reset.type="button";reset.onclick=()=>{editing=null;form.reset();save.textContent="저장";};form.append(reset);host.append(form);
    form.onsubmit=async e=>{
@@ -5528,6 +5572,7 @@ $("education-admin-btn")?.addEventListener("click",()=>{
     setBusy(save,true,"저장 중…");
     try{let q=supabase.from("education_"+key);const {data,error}=await (editing?q.update(payload).eq("organization_id",org.id).eq("id",editing):q.insert(payload)).select(key==="enrollments"?"id,status":"id").single();if(error||!data)throw error||new Error("저장되지 않았습니다.");toast(data.status==="waitlisted"?"대기자로 저장했습니다.":"저장했습니다.");if(valid()&&version===seq)await render(config);}catch(e){toast("저장 실패: "+e.message);}finally{setBusy(save,false);}
    };
+   for(const c of Object.values(controls))c.dataset.initial=c.value;
    if(["classes","enrollments","attendance","assignments"].includes(key)){
     host.append(excelDownloadButton(title+" 엑셀 다운로드",async()=>{
      if(!valid()||version!==seq||!confirm("현재 목록을 개인 기기에 저장합니다. 안전하게 보관해 주세요."))return;
@@ -5556,6 +5601,28 @@ $("education-admin-btn")?.addEventListener("click",()=>{
      }));
     }
     if(key==="consultations")card.dataset.history=row.student_id;
+    const jump=(destination,title,preset)=>{
+     if(!allowed.includes(destination))return;
+     card.append(act(title,"button-ghost",()=>{
+      if(!valid()||version!==seq)return;
+      if([...form.elements].some(c=>c.matches("input,select,textarea")&&c.dataset.initial!==c.value)&&!confirm("작성 중인 내용이 사라집니다. 이동할까요?"))return;
+      dialog.scrollTop=0;
+      render(configs.find(c=>c[0]===destination),preset);
+     }));
+    };
+    if(key==="students"){
+     jump("enrollments","수강 등록",{student_id:row.id});
+     jump("letters","보호자 공지",{student_id:row.id});
+     jump("consultations","상담 예약",{student_id:row.id});
+    }
+    if(key==="classes"){
+     jump("assignments","숙제 등록",{class_id:row.id});
+     jump("breaks","휴강 등록",{class_id:row.id});
+    }
+    if(key==="enrollments"&&row.status==="enrolled"){
+     jump("attendance","출결 입력",{enrollment_id:row.id,lesson_date:koreaDay()});
+     jump("grades","성적 입력",{enrollment_id:row.id});
+    }
     if(key==="students")card.dataset.grade=row.grade||"미지정";
     if(key==="letters"){
      const reads=receipts.filter(r=>r.letter_id===row.id);
@@ -5566,28 +5633,29 @@ $("education-admin-btn")?.addEventListener("click",()=>{
    }
   }catch(e){if(valid()&&version===seq)host.replaceChildren(el("p","조회 실패: "+e.message));}
  }
- for(const config of configs.filter(c=>allowed.includes(c[0]))){const b=el("button",config[1],"button button-ghost");b.type="button";b.onclick=()=>render(config);tabs.append(b);}
+ for(const config of configs.filter(c=>allowed.includes(c[0]))){const b=el("button",config[1],"button button-ghost");b.type="button";b.dataset.page=config[0];b.onclick=()=>render(config);tabs.append(b);}
  const summary=act("교육 현황","button-primary",async()=>{
   const version=++seq;
+  for(const b of tabs.children)b.setAttribute("aria-pressed",String(b===summary));
   host.replaceChildren(el("p","집계 중…"));
   try{
-   const items=await Promise.all(configs.filter(([k])=>allowed.includes(k)).map(async config=>{
-    const [key,title]=config;
-    const fields={students:"id,grade",enrollments:"id,status",consultations:"id,status",fees:"id,amount,paid_amount"};
-    const rows=await loadPagedRows(()=>supabase.from("education_"+key).select(fields[key]||"id").eq("organization_id",org.id).order("id"));
-    let label=rows.length+"건";
-    const count=state=>rows.filter(r=>r.status===state).length;
-    if(key==="students")label=rows.length+"명 · "+new Set(rows.map(r=>r.grade).filter(Boolean)).size+"개 학급";
-    if(key==="enrollments")label="등록 "+count("enrolled")+"건 · 대기 "+count("waitlisted")+"건";
-    if(key==="consultations")label="승인 대기 "+count("pending")+"건";
-    if(key==="fees")label="청구 잔액 "+rows.reduce((a,r)=>a+Number(r.amount)-Number(r.paid_amount),0).toLocaleString("ko-KR")+"원";
+   const {data,error}=await supabase.rpc("edu_overview",{o:org.id});
+   if(error||!data)throw Error();
+   const items=configs.filter(([k])=>allowed.includes(k)).map(config=>{
+    const [key,title]=config,stat=data[key];
+    let label=stat.count+"건";
+    if(key==="students")label=stat.count+"명 · "+stat.groups+"개 학급";
+    if(key==="enrollments")label="신청 "+stat.pending+"건 · 등록 "+stat.enrolled+"건 · 대기 "+stat.waiting+"건";
+    if(key==="consultations")label="승인 대기 "+stat.pending+"건";
+    if(key==="fees")label="청구 잔액 "+Number(stat.balance).toLocaleString("ko-KR")+"원";
     return act(title+" · "+label,"button-ghost",()=>render(config));
-   }));
+   });
    if(valid()&&version===seq)host.replaceChildren(el("h3","교육기관 현황 · 전체 기간"),...items);
   }catch{if(valid()&&version===seq)host.replaceChildren(el("p","집계 실패 · 다시 시도하세요."));}
  });
  tabs.prepend(summary);
  tabs.append(act("월간 운영보고서","button-ghost",()=>{
+  for(const b of tabs.children)b.setAttribute("aria-pressed",String(b.textContent==="월간 운영보고서"));
   const v=++seq,month=el("input"),body=el("section");
   month.type="month";month.value=koreaDay().slice(0,7);
   const run=eduButton("보고서 조회",async()=>{
@@ -5597,7 +5665,10 @@ $("education-admin-btn")?.addEventListener("click",()=>{
    for(const [key,field,label] of [["attendance","lesson_date","수업 출결"],["fees","billing_month","수강료"],["consultations","appointment_at","상담"],["submissions","submitted_at","숙제 제출"]]){
     if(!allowed.includes(key))continue;
     const cols=key==="fees"?",amount,paid_amount":key==="attendance"?",status":"";
-    const data=await loadPagedRows(()=>supabase.from("education_"+key).select("id,"+field+cols).eq("organization_id",org.id).order("id"));
+    const [year,num]=period.split("-").map(Number);
+    const next=new Date(Date.UTC(year,num,1)).toISOString().slice(0,10);
+    const suffix=field.endsWith("_at")?"T00:00:00+09:00":"";
+    const data=await loadPagedRows(()=>supabase.from("education_"+key).select("id,"+field+cols).eq("organization_id",org.id).gte(field,period+"-01"+suffix).lt(field,next+suffix).order("id"));
     const rows=data.filter(r=>r[field]&&(field.endsWith("_at")?new Date(+new Date(r[field])+32400000).toISOString():r[field]).startsWith(period));
     lines.push(el("h4",label+" "+rows.length+"건"));
     if(key==="attendance")lines.push(attendanceBar(rows.reduce((a,r)=>{a[r.status]=(a[r.status]||0)+1;return a;},{})));
@@ -5609,6 +5680,7 @@ $("education-admin-btn")?.addEventListener("click",()=>{
  }));
 
  async function approvals(){
+  for(const b of tabs.children)b.setAttribute("aria-pressed",String(b.textContent==="계정 승인·철회"));
   const v=++seq;
   host.replaceChildren(el("p","신청을 확인하고 있습니다."));
   try{

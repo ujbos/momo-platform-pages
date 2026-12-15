@@ -8,7 +8,7 @@
   <title>모모 | 모두의 모임</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./momo-icon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="./styles.css?v=20261213-group-setup">
+  <link rel="stylesheet" href="./styles.css?v=20261216-hub">
   <style>[hidden], dialog:not([open]) { display: none !important; } .password-visibility{display:flex!important;align-items:center;gap:10px;min-height:44px;cursor:pointer}.password-visibility input{width:22px!important;height:22px!important;flex:none;margin:0!important}@media(max-width:600px){#auth-form input:not([type=checkbox]),#org-form input:not([type=checkbox]):not([type=radio]),#org-form textarea,#org-form select{font-size:16px;min-height:44px}#auth-form button,#org-form button{min-height:44px}}</style>
 </head>
 <body>
@@ -92,7 +92,15 @@
             <button id="setup-info" class="button button-ghost" type="button">모임 소개·사진 설정</button>
           </div>
         </details>
-        <h2 class="workspace-module-heading">관리항목</h2>
+        <div class="hub-title"><h2 class="workspace-module-heading">관리항목</h2>
+          <button type="button" class="button button-ghost" id="hub-add" hidden>＋ 기능 추가</button>
+        </div>
+        <div id="hub-tools">
+          <input id="hub-query" type="search" autocomplete="off" aria-label="사용 중인 관리항목 검색" placeholder="관리항목 검색">
+          <select id="hub-category" aria-label="관리항목 분류"></select>
+          <button type="button" id="hub-mode" aria-pressed="false">목록 보기</button>
+        </div>
+        <div class="hub-title"><span id="hub-result" role="status"></span><button type="button" id="hub-reset" hidden>전체 보기</button></div>
         <div id="module-grid" class="module-grid"></div>
       </section>
       <section id="public-org-directory" class="public-org-directory" hidden aria-label="공개 모임 찾기">
@@ -278,7 +286,7 @@
     </div>
   </section>
   <div id="toast" class="toast" role="status"></div>
-  <script type="module" src="./app.js?v=20261216-ops"></script>
+  <script type="module" src="./app.js?v=20261216-hub"></script>
 <script>document.getElementById("show-password").addEventListener("change",function(){document.getElementById("password").type=this.checked?"text":"password";});document.getElementById("auth-form").addEventListener("submit",function(){document.getElementById("show-password").checked=false;document.getElementById("password").type="password";});</script>
 <dialog id="education-admin-dialog" style="width:min(720px,94vw);max-height:90dvh;overflow:auto"><div style="display:flex;justify-content:space-between;align-items:center"><h2>교육 관리</h2><button id="education-admin-close" class="button button-ghost" type="button">닫기</button></div><p>관리자 전용 · 학생 개인정보를 안전하게 관리해 주세요.</p><div id="education-admin-tabs" style="display:flex;flex-wrap:wrap;gap:6px"></div><div id="education-admin-content"></div></dialog>
 <dialog id="education-family-dialog" style="width:min(720px,94vw);max-height:90dvh;overflow:auto"><div style="display:flex;justify-content:space-between;align-items:center"><h2>학부모·학생·강사 화면</h2><button id="education-family-close" class="button button-ghost" type="button">닫기</button></div><p class="fine-print">승인된 연결만 자녀 또는 본인의 교육 정보를 볼 수 있습니다.</p><div id="education-family-content"></div></dialog>
