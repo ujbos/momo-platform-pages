@@ -49,14 +49,14 @@ if (inviteQueryToken && /^[a-f0-9]{64}$/i.test(inviteQueryToken)) {
 
 import {answerHelp,shortcuts as helpShortcuts} from "./modules/help.mjs?v=20261211-onboarding";
 
-const { moduleRegistry, moduleInfo, moduleCategories } = await import("./modules/registry.mjs?v=20261210-equipment-shops");
+const { moduleRegistry, moduleInfo, moduleCategories, educationModules } = await import("./modules/registry.mjs?v=20261216-edu");
 const { modulePermissionCatalog, modulePermissionActions } = await import("./modules/permissions.mjs");
 const organizationTemplates = {
  sports:{base:["members","schedule","attendance","notices"],extra:["dues","finance","photos","resources","meals","tournament"]},
  social:{base:["members","schedule","notices"],extra:["dues","finance","photos","resources","meals","attendance"]},
  alumni:{base:["members","dues","finance","attendance","schedule","notices"],extra:["photos","resources","meals"]},
  religious:{base:["members","schedule","notices","offerings"],extra:["attendance","dues","finance","photos","resources","meals"]},
- school:{base:["schedule","notices","resources","study"],extra:["tasks","subgroups","resource_booking","welcome_guide","polls","class_passes"]},
+ school:{base:[...Object.keys(educationModules),"schedule","notices","resources","study"],extra:["tasks","subgroups","resource_booking","welcome_guide","polls","class_passes"]},
  volunteer:{base:["members","schedule","attendance","notices"],extra:["finance","photos","resources","dues","meals"]},
  company:{base:["members","schedule","notices"],extra:["attendance","finance","resources","photos","dues"]},
  other:{base:["members","notices"],extra:["schedule","attendance","dues","finance","photos","resources","meals","tournament","offerings"]}
@@ -88,7 +88,7 @@ function renderOrganizationModuleChoices(type){
    const copy=el("span",null,"org-module-choice-copy");
    copy.append(el("strong",memberTerms(info[1],{organization_type:type})),el("small",memberTerms(info[2],{organization_type:type})));
    label.append(input,el("span",info[0],"org-module-choice-icon"),copy,el("em",base.has(key)?"기본":"추가"));
-   label.dataset.search=(key+" "+info[1]+" "+info[2]+" "+memberTerms(info[1]+" "+info[2],{organization_type:type})).toLocaleLowerCase();
+   label.dataset.search=((educationModules[key]?"교육 ":"")+key+" "+info[1]+" "+info[2]+" "+memberTerms(info[1]+" "+info[2],{organization_type:type})).toLocaleLowerCase();
    grid.append(label);
   });
   section.append(grid);groups.append(section);
@@ -1094,6 +1094,18 @@ function orderedModuleKeys(keys,storedOrder){
  return result.concat([...remaining]);
 }
 
+function educationKeys(org){
+ return org?.eduKeys??(org?.organization_type==="school"?Object.keys(educationModules):[]);
+}
+function openEducationCard(key){
+ if(!educationKeys(selectedOrg).includes(key))return;
+ if(key==="edu_portal")return $("education-family-btn").click();
+ if(!canManageOrg(selectedOrg))return;
+ const button=$("education-admin-btn");
+ button.dataset.section=key;
+ button.click();
+ delete button.dataset.section;
+}
 async function renderOrganizationModules(org){
  const [{data:rows,error},{data:customRows,error:customError}]=await Promise.all([
   supabase.from("organization_modules").select("module_key,enabled,settings").eq("organization_id",org.id).order("module_key"),
@@ -1102,9 +1114,16 @@ async function renderOrganizationModules(org){
  if(error)throw error;
  if(selectedOrg?.id!==org.id)return;
  const map=new Map((rows||[]).map(x=>[x.module_key,x])),grid=$("module-grid");
+ org.eduKeys=Object.keys(educationModules).filter(k=>map.get(k)?.enabled??(org.organization_type==="school"));
+ $("education-admin-btn").classList.toggle("hidden",!canManageOrg(org)||!org.eduKeys.some(k=>k!=="edu_portal"));
+ $("education-family-btn").classList.toggle("hidden",!org.eduKeys.includes("edu_portal"));
  const cards=new Map();
  Object.entries(moduleInfo).forEach(([key,info])=>{
-  const row=map.get(key);if(!row?.enabled)return;const cfg=row.settings||{};
+  const row=map.get(key);
+  if(educationModules[key]){
+   if(!org.eduKeys.includes(key)||(key!=="edu_portal"&&!canManageOrg(org)))return;
+  }else if(!row?.enabled)return;
+  const cfg=row?.settings||{};
   const card=el("article",null,"module-card module-card-active");
   card.append(el("div",cfg.icon||info[0],"module-icon"),el("h3",localizedModuleLabel(cfg.title,info[1],org)),el("p",localizedModuleLabel(cfg.description,info[2],org)));
   card.dataset.moduleKey=key;
@@ -1130,7 +1149,7 @@ async function renderOrganizationModules(org){
    planned.append(list);
   }
   planned.append(el("h3","개발 예정"));
-  const groups=[["회원·활동",["직원관리","가족관리","팀 관리","경기 기록·순위","경조사","봉사활동"]],["예약·운영",["차량관리","차량예약","시설예약","일정예약","거래처 관리","업무관리","물품·재고관리"]],["교육·소통",["수강관리","성적관리","게시판","채팅"]],["회계",["후원금 관리","회계 확장"]]];
+  const groups=[["회원·활동",["직원관리","가족관리","팀 관리","경기 기록·순위","경조사","봉사활동"]],["예약·운영",["차량관리","차량예약","시설예약","일정예약","거래처 관리","업무관리","물품·재고관리"]],["교육·소통",["게시판","채팅"]],["회계",["후원금 관리","회계 확장"]]];
   for(const [category,names] of groups){
    planned.append(el("h3",category));
    const list=el("ul");
@@ -1543,7 +1562,7 @@ async function loadModuleSettings(){
  if(error)throw error;const map=new Map((data||[]).map(x=>[x.module_key,x]));
  moduleRegistry.forEach(module=>{
   const {key,version,releaseNotes=[]}=module,info=moduleInfo[key];
-  const row=map.get(key)||{enabled:key==="members",settings:{}},cfg=row.settings||{};
+  const row=map.get(key)||{enabled:key==="members"||!!educationModules[key]&&selectedOrg.organization_type==="school",settings:{}},cfg=row.settings||{};
   const category=moduleCategories[key]||"기타";
   const installedVersion=cfg.installedVersion||(row.enabled?version:"");
   const updateAvailable=!!installedVersion&&compareModuleVersions(version,installedVersion)>0;
@@ -1582,7 +1601,18 @@ async function loadModuleSettings(){
   const summary=el("summary","버전 변경 내역");
   const notes=el("ul");releaseNotes.forEach(note=>notes.append(el("li",note)));
   history.append(summary,notes);
-  line.append(head,fields,versionLine,history);host.append(line);
+  line.append(head,fields,versionLine,history);
+  if(educationModules[key]){
+   toggle.setAttribute("aria-label",info[1]+" 사용");
+   const help={
+    edu_students:"관리자 전용 · 학생 등록과 보호자·학생 계정 승인을 담당합니다.",
+    edu_courses:"관리자 전용 · 학생관리에서 학생을 등록한 뒤 수업에 배정하세요.",
+    edu_homework:"관리자 전용 · 수강관리에서 수업을 먼저 등록하세요.",
+    edu_portal:"참여자용 · 학생관리를 함께 켜고 계정을 승인하세요. 수업 조회는 수강관리, 과제 제출은 수강관리와 숙제관리, 등하원 알림은 등하원 관리도 필요합니다."
+   };
+   line.append(el("p",help[key]||"관리자 전용 · 학생관리에서 학생을 먼저 등록하세요.","fine-print"));
+  }
+  host.append(line);
  });
  const updates=moduleRegistry.filter(module=>{
   const row=map.get(module.key);const installed=row?.settings?.installedVersion||(row?.enabled?module.version:"");
@@ -2143,6 +2173,7 @@ async function renderOfferings(){
  if(!data?.length)root.append(el("p","조회 가능한 헌금 내역이 없습니다.","muted"));
 }
 async function openModule(key){
+ if(educationModules[key])return openEducationCard(key);
  $("module-dialog").classList.toggle("member-management-dialog",key==="members");
  activeModule=key;$("module-title").textContent=memberTerms(moduleInfo[key]?.[1]||"모임 관리");$("module-content").replaceChildren();moduleMsg("");if(!openModuleDialog($("module-dialog")))return;
  try{
@@ -3540,10 +3571,16 @@ $("org-form").addEventListener("submit",async e=>{
   const enabledModules=[...$("org-module-options").querySelectorAll('input[type="checkbox"]:checked')].map(x=>x.value);
   if(!enabledModules.includes("members"))enabledModules.push("members");
   const {data,error}=await supabase.functions.invoke("momo-create-organization",{body:{
-   name:$("org-name").value.trim(),description:$("org-description").value.trim(),region:$("org-region").value.trim(),slug:createOrganizationSlug(),organization_type:selectedOrganizationType(),is_public:$("org-is-public").checked,enabled_modules:enabledModules
+   name:$("org-name").value.trim(),description:$("org-description").value.trim(),region:$("org-region").value.trim(),slug:createOrganizationSlug(),organization_type:selectedOrganizationType(),is_public:$("org-is-public").checked,enabled_modules:enabledModules.filter(k=>!educationModules[k])
   }});
   if(error||data?.error)throw new Error(data?.error||error.message);
-  $("org-dialog").close();toast("선택한 관리항목으로 새 모임을 만들었습니다.");await loadWorkspace();
+  $("org-dialog").close();
+  const choices=Object.keys(educationModules).map(module_key=>({organization_id:data.organization.id,module_key,enabled:enabledModules.includes(module_key),settings:{}}));
+  let saved=true;
+  if(choices.some(x=>x.enabled)||selectedOrganizationType()==="school"){
+   try{saved=!(await supabase.from("organization_modules").upsert(choices,{onConflict:"organization_id,module_key"})).error;}catch{saved=false;}
+  }
+  toast(saved?"선택한 관리항목으로 새 모임을 만들었습니다.":"모임을 만들었습니다. 관리항목 설정에서 교육 기능을 다시 선택하세요.");await loadWorkspace();
   const created=memberships.find(x=>x.id===data.organization.id);if(created)await openOrganization(created,{showSetup:true});
  }catch(error){message("org-message",error.message||"모임을 만들지 못했습니다.");}finally{setBusy(button,false);}
 });
@@ -5275,7 +5312,10 @@ $("org-backup-btn")?.addEventListener("click",async()=>{
 
 $("education-admin-btn")?.addEventListener("click",()=>{
  const org=selectedOrg;
- if(!org||org.organization_type!=="school"||!canManageOrg(org))return;
+ if(!org||!canManageOrg(org))return;
+ const allowed=educationKeys(org).flatMap(k=>educationModules[k][3]);
+ if(!allowed.length)return;
+ const startKey=educationModules[$("education-admin-btn").dataset.section]?.[3][0];
  const dialog=$("education-admin-dialog"),host=$("education-admin-content");
  const valid=()=>selectedOrg?.id===org.id&&canManageOrg(selectedOrg)&&dialog.open;
  const configs=[
@@ -5362,7 +5402,7 @@ $("education-admin-btn")?.addEventListener("click",()=>{
    }
   }catch(e){if(valid()&&version===seq)host.replaceChildren(el("p","조회 실패: "+e.message));}
  }
- for(const config of configs){const b=el("button",config[1],"button button-ghost");b.type="button";b.onclick=()=>render(config);tabs.append(b);}
+ for(const config of configs.filter(c=>allowed.includes(c[0]))){const b=el("button",config[1],"button button-ghost");b.type="button";b.onclick=()=>render(config);tabs.append(b);}
  const summary=el("button","교육 현황","button button-primary");summary.type="button";summary.onclick=async()=>{const version=++seq;host.replaceChildren(el("p","집계 중…"));try{const keys=["students","classes","enrollments","fees","assignments","arrival_logs"];const results=await Promise.all(keys.map(key=>supabase.from("education_"+key).select("id",{count:"exact",head:true}).eq("organization_id",org.id)));if(!valid()||version!==seq)return;host.replaceChildren(el("h3","교육기관 현황"));results.forEach((r,i)=>host.append(el("p",["학생","수업","수강 등록 기록","수강료 기록","숙제","등하원 기록"][i]+": "+(r.error?"조회 실패":r.count+"건"))));}catch(e){if(valid()&&version===seq)host.replaceChildren(el("p","집계 실패: "+e.message));}};tabs.prepend(summary);
  async function approvals(){
   const v=++seq;
@@ -5390,15 +5430,15 @@ $("education-admin-btn")?.addEventListener("click",()=>{
    if(valid()&&v===seq)host.replaceChildren(list.children.length?list:el("p","연결 신청이 없습니다."));
   }catch{if(valid()&&v===seq)host.replaceChildren(el("p","신청 조회 실패"));}
  }
- tabs.prepend(act("계정 승인·철회","button-ghost",approvals));
+ if(allowed.includes("students"))tabs.prepend(act("계정 승인·철회","button-ghost",approvals));
  dialog.addEventListener("close",()=>{seq++;host.replaceChildren();tabs.replaceChildren();},{once:true});
- if(openModuleDialog(dialog))summary.click();
+ if(openModuleDialog(dialog)){if(startKey&&allowed.includes(startKey))render(configs.find(c=>c[0]===startKey));else summary.click();}
 });
 $("education-admin-close")?.addEventListener("click",()=>closeModuleDialog($("education-admin-dialog")));
 
 $("education-family-btn")?.addEventListener("click",async()=>{
  const org=selectedOrg,dialog=$("education-family-dialog"),host=$("education-family-content"),viewer=currentUserId;
- if(!org||org.organization_type!=="school"||!viewer)return;
+ if(!org||!educationKeys(org).includes("edu_portal")||!viewer)return;
  const valid=()=>selectedOrg?.id===org.id&&currentUserId===viewer&&dialog.open;
  let channel=null,sequence=0;
  const text=(tag,value,cls)=>el(tag,value==null?"":String(value),cls);

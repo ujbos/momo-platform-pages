@@ -37,6 +37,19 @@ export const moduleRegistry = [
   { key:"offerings", icon:"🙏", name:"헌금관리", description:"십일조·주일헌금 등 종류별 납입 관리", category:"회비·재정", version:"1.0.0", publisher:"momo_core", entry:"offerings", permissions:["organization.read","sensitive_records.read","sensitive_records.write"], dependencies:["members"], status:"approved", releaseNotes:["최초 등록 버전입니다."] }
 ];
 
+export const educationModules = {
+ edu_students:["🎒","학생관리","학생 명단과 계정 연결 승인",["students"]],
+ edu_courses:["🏫","수강관리","수업 시간표, 수강 등록, 정원과 대기자, 수업 출결, 보강",["classes","enrollments","attendance","makeups"]],
+ edu_homework:["📚","숙제관리","과제 등록과 숙제 제출 기록",["assignments","submissions"]],
+ edu_arrivals:["🔔","등하원 관리","학생 등원과 하원 기록",["arrival_logs"]],
+ edu_fees:["🧾","수강료 관리","학생별 수강료와 납부 내역",["fees"]],
+ edu_records:["📝","학습기록","학습일지, 성적관리, 상담관리",["learning_logs","grades","consultations"]],
+ edu_portal:["👪","학부모·학생·강사 화면","계정 연결, 자녀 조회와 담당 수업",[]]
+};
+for(const [key,[icon,name,description]] of Object.entries(educationModules)){
+ moduleRegistry.push({key,icon,name,description,category:"교육",version:"1.0.0",publisher:"momo_core",entry:key,permissions:["organization.read"],dependencies:["members"],status:"approved",releaseNotes:["교육 기능 개별 선택"]});
+}
+
 export const moduleInfo = Object.fromEntries(
   moduleRegistry.map(module => [module.key, [module.icon, module.name, module.description]])
 );

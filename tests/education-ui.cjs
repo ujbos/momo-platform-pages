@@ -9,9 +9,14 @@ const src=fs.readFileSync('app.js','utf8')
 await p.setContent(fs.readFileSync('index.html','utf8').replace(/<script[^>]*>[\s\S]*?<\/script>/g,'').replace(/<link[^>]*>/g,''))
 await p.addScriptTag({path:require.resolve('xlsx/dist/xlsx.full.min.js')})
 await p.addScriptTag({content:`
+const {moduleInfo,moduleRegistry,moduleCategories}=${JSON.stringify(await import("../modules/registry.mjs"))};
+const educationModules=${JSON.stringify((await import('../modules/registry.mjs')).educationModules)};
+${src.slice(src.indexOf('function orderedModuleKeys'),src.indexOf('async function loadOrganizationNotificationPreferences'))}
+const memberTerms=v=>v,localizedModuleLabel=(v,f)=>v||f,renderCustomModuleSettings=async()=>[],setupModuleOrder=()=>{},compareModuleVersions=()=>0,openModule=openEducationCard;
+${src.slice(src.indexOf('async function loadModuleSettings'),src.indexOf('async function renderCustomModuleSettings'))}
 const $=id=>document.getElementById(id),currentUserId='demo',selectedOrg={organization_type:'school',id:'org'},canManageOrg=()=>true,accountNickname=()=> '가상계정',toast=console.log,setBusy=()=>{},openModuleDialog=d=>{d.showModal();return true},closeModuleDialog=d=>d.close(),loadExcelLibrary=async()=>XLSX,loadPagedRows=async f=>(await f()).data;
 const rows={guardian_links:[{guardian_user_id:'demo',student_id:'a',status:'approved'}],student_accounts:[{student_id:'a',status:'approved'}],students:[{id:'a',full_name:'가상하늘'}],classes:[{id:'c',title:'가상수학',instructor_user_id:'demo',weekday:1}],enrollments:[{id:'e',class_id:'c',student_id:'a',status:'enrolled'}],assignments:[{id:'x',class_id:'c',title:'가상숙제'}],submissions:[{enrollment_id:'e',assignment_id:'x',content:'가상답안'}]};
-const supabase={from(t){return {data:rows[t.slice(10)]||[],select(){return this},order(){return this},limit(){return this},eq(){return this},in(){return this},insert(v){window.saved=v;return {}}}},channel(){return {on(a,b,f){window.notify=f;return this},subscribe(cb){window.state=cb;cb('SUBSCRIBED');return this}}},removeChannel(){}};
+const supabase={from(t){return {data:t==="organization_modules"?(window.modules||[]):rows[t.slice(10)]||[],select(){return this},order(){return this},limit(){return this},eq(){return this},in(){return this},insert(v){window.saved=v;return {}}}},channel(){return {on(a,b,f){window.notify=f;return this},subscribe(cb){window.state=cb;cb('SUBSCRIBED');return this}}},removeChannel(){}};
 `+src.match(/function el\(tag,text,cls\).*\n/)[0]+src.match(/function act\(text,cls,fn\).*\n/)[0]+src.slice(src.indexOf('function excelDownloadButton'),src.indexOf('async function downloadExcel'))+src.slice(src.indexOf('$("education-admin-btn")?.addEventListener'))})
 await p.evaluate(()=>document.querySelector('#education-family-btn').click())
 await p.waitForSelector('#education-family-content textarea',{timeout:3000})
@@ -36,6 +41,21 @@ const dl=p.waitForEvent('download',{timeout:4000})
 await p.getByText('수강 등록 엑셀 다운로드').click({timeout:3000})
 const book=xlsx.readFile(await (await dl).path())
 assert.deepEqual(xlsx.utils.sheet_to_json(book.Sheets['수강 등록'],{header:1})[1],['가상하늘','가상수학','등록'])
+await p.evaluate(async()=>{
+ selectedOrg.organization_type='sports'
+ window.modules=[{module_key:'edu_homework',enabled:true}]
+ await loadModuleSettings()
+ const search=$('module-market-search')
+ search.value='교육'
+ search.dispatchEvent(new Event('input'))
+ await renderOrganizationModules(selectedOrg)
+ $('education-admin-dialog').close()
+})
+assert.equal(await p.locator('.module-setting-row[data-module-key^="edu_"]:not(.search-hidden)').count(),7)
+assert.equal(await p.locator('#module-grid .module-card').count(),1)
+await p.evaluate(()=>document.querySelector('#module-grid .module-card').click())
+await p.waitForSelector('#education-admin-content form',{timeout:3000})
+assert.match(await p.locator('#education-admin-content h3').innerText(),/숙제 등록/)
 assert.deepEqual(errors,[])
 console.log('PASS mobile fixture, simulated arrival, submission, approval list, XLSX')
 }finally{await browser.close()}
