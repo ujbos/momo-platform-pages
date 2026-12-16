@@ -2806,6 +2806,23 @@ async function sendOrganizationEventNotification(type,title,body,targetId=null) 
   toast("내용은 저장됐지만 알림 전송에 실패했습니다. 관리자에게 문의해 주세요.");
  }
 }
+function attendanceChanges(inputs,stored){
+ return inputs.filter(({person,checkbox})=>person.is_active&&(!stored.has(person.id)||stored.get(person.id)!==checkbox.checked));
+}
+function matchFinanceSnapshot(query,orgId,row){
+ let scoped=query.eq("organization_id",orgId).eq("id",row.id);
+ for(const key of ["transaction_date","transaction_type","category","amount","description","receipt_path"]){
+  scoped=row[key]==null?scoped.is(key,null):scoped.eq(key,row[key]);
+ }
+ return scoped.select("id").maybeSingle();
+}
+async function discardReceipt(path){
+ try{
+  const {error}=await supabase.storage.from("momo-receipts").remove([path]);
+  if(error)throw error;
+ }catch(error){console.warn("증빙 파일 정리 실패",error.message);return false;}
+ return true;
+}
 async function renderDues(){
  const root=$("module-content");
  root.replaceChildren();
@@ -2850,7 +2867,9 @@ async function renderDues(){
   }));
   const actions=el("div",null,"module-tools");
   const save=act("납부 현황 저장","button-primary",async()=>{
-   if(!canSave||!pendingChanges.size||selectedOrg?.id!==organizationId)return;
+   if(save.disabled||!canSave||!pendingChanges.size||selectedOrg?.id!==organizationId||request!==requestNumber)return;
+   if(yearInput.valueAsNumber!==year){moduleMsg("표시된 납부 연도를 확인해 주세요.");return;}
+   let committed=false;
    setBusy(save,true,"저장 중…");
    yearInput.disabled=true;
    for(const member of members)for(const input of member.controls)input.disabled=true;
@@ -2862,14 +2881,16 @@ async function renderDues(){
     }));
     const q=await supabase.from("organization_dues").upsert(records,{onConflict:"organization_id,person_id,dues_year"});
     if(q.error)throw q.error;
+    committed=true;
     pendingChanges.clear();
     await sendOrganizationEventNotification("dues","회비 납부 현황 변경",year+"년 회비 납부 현황이 업데이트되었습니다.");
+    if(selectedOrg?.id!==organizationId||activeModule!=="dues"||!host.isConnected)return;
     await load();
     if(displayedYear===year && !pendingChanges.size && status.textContent===year+"년 회비 현황"){
      status.textContent=records.length+"명의 납부 내역을 저장했습니다.";
     }
    }catch(error){
-    status.textContent="저장하지 못했습니다. 다시 시도해 주세요.";
+    status.textContent=committed?"저장은 완료됐습니다. 회비 화면을 다시 열어 확인해 주세요.":"저장하지 못했습니다. 변경 내용을 확인하고 다시 시도해 주세요.";
     moduleMsg(error.message);
    }finally{
     yearInput.disabled=false;
@@ -2954,7 +2975,7 @@ async function renderDues(){
     if(pendingChanges.size)throw new Error("변경한 납부 현황을 먼저 저장해 주세요.");
     return downloadExcel(duesFilename+".xlsx",duesHeaders,exportRows);
    }),
-   act("회비 납부 현황 CSV 다운로드","button-ghost",()=>downloadCsv(duesFilename+".csv",duesHeaders,exportRows))
+   act("회비 납부 현황 CSV 다운로드","button-ghost",()=>{if(pendingChanges.size)return moduleMsg("변경한 납부 현황을 먼저 저장해 주세요.");downloadCsv(duesFilename+".csv",duesHeaders,exportRows);})
   );
   compactFileActions(actions,"회비 다운로드");
   const totals=el("div");
@@ -2967,6 +2988,8 @@ async function renderDues(){
   status.textContent=year+"년 회비 현황";
  }
  yearInput.addEventListener("change",()=>{
+  if(!yearInput.checkValidity()||!Number.isInteger(yearInput.valueAsNumber)){yearInput.value=String(displayedYear);moduleMsg("납부 연도는 1~9999 사이의 정수로 입력해 주세요.");return;}
+  if(yearInput.valueAsNumber===displayedYear&&host.childElementCount)return;
   if(pendingChanges.size&&!confirm("저장하지 않은 변경 내용이 있습니다. 다른 연도를 볼까요?")){
    yearInput.value=String(displayedYear);
    return;
@@ -3073,34 +3096,45 @@ async function renderFinance(selectedPeriod={}){
    e.preventDefault();
    if(selectedOrg?.id!==organization.id)return;
    const btn=f.querySelector('[type="submit"]');
+   if(btn.disabled||!dialog.open)return;
    setBusy(btn,true,"저장 중…");
    close.disabled=true;
    message.textContent="";
-   let uploadedPath=null;
+   let uploadedPath=null,writeStarted=false,committed=false;
    try{
-    const data={organization_id:organization.id,transaction_date:$("f-date").value,transaction_type:$("f-type").value,category:$("f-category").value.trim(),amount:Number($("f-amount").value),description:$("f-desc").value.trim()||null,created_by:currentUserId,receipt_path:p?.receipt_path||null};
-    if(!data.transaction_date||!data.category||!Number.isFinite(data.amount)||data.amount<=0)throw new Error("날짜, 항목, 0보다 큰 금액을 확인해 주세요.");
+    const data={organization_id:organization.id,transaction_date:$("f-date").value,transaction_type:$("f-type").value,category:$("f-category").value.trim(),amount:Number($("f-amount").value),description:$("f-desc").value.trim()||null,...(p?{}:{created_by:currentUserId}),receipt_path:p?.receipt_path||null};
+    if(!data.transaction_date||!data.category||!Number.isSafeInteger(data.amount)||data.amount<=0)throw new Error("날짜와 항목을 확인하고 금액을 1원 이상의 정수로 입력해 주세요.");
     const file=receiptInput.files?.[0];
     if(file){
      if(!["application/pdf","image/jpeg","image/png","image/webp"].includes(file.type)||file.size>10*1024*1024)throw new Error("PDF/JPG/PNG/WEBP 형식의 10MB 이하 파일만 첨부할 수 있습니다.");
      const ext=file.type==="application/pdf"?"pdf":file.type==="image/jpeg"?"jpg":file.type.split("/")[1];
      uploadedPath=organization.id+"/"+crypto.randomUUID()+"."+ext;
      const up=await supabase.storage.from("momo-receipts").upload(uploadedPath,file,{upsert:false,contentType:file.type});
-     if(up.error)throw up.error;
+     if(up.error){uploadedPath=null;throw up.error;}
      data.receipt_path=uploadedPath;
     }
-    const q=p?await supabase.from("finance_transactions").update(data).eq("organization_id",organization.id).eq("id",p.id):await supabase.from("finance_transactions").insert(data);
-    if(q.error)throw q.error;
-    if(p?.receipt_path&&uploadedPath&&p.receipt_path!==uploadedPath){
-     const rm=await supabase.storage.from("momo-receipts").remove([p.receipt_path]);if(rm.error)console.warn("이전 증빙 파일 정리 실패",rm.error.message);
+    if(!dialog.open||selectedOrg?.id!==organization.id)throw new Error("화면이 변경되어 저장을 취소했습니다.");
+    writeStarted=true;
+    const table=supabase.from("finance_transactions");
+    const q=p?await matchFinanceSnapshot(table.update(data),organization.id,p):await table.insert(data);
+    if(q.error){
+     if(/^[0-9A-Z]{5}$/.test(q.error.code||"")&&q.error.code!=="40003"){
+      writeStarted=false;
+      throw new Error("거래를 저장하지 못했습니다. 입력 내용과 권한을 확인해 주세요.");
+     }
+     throw q.error;
     }
-    uploadedPath=null;
+    if(p&&!q.data){writeStarted=false;throw new Error("거래가 변경되었거나 수정할 수 없습니다. 목록을 다시 열어 확인해 주세요.");}
+    committed=true;
+    const cleaned=!p?.receipt_path||!uploadedPath||await discardReceipt(p.receipt_path);
+    if(selectedOrg?.id!==organization.id||!dialog.open)return;
     closeModuleDialog(dialog);
-    toast("재정 거래 저장 완료");
-    await renderFinance({from:$("finance-from").value,to:$("finance-to").value,type:activeType}).catch(error=>moduleMsg(error.message));
+    toast(cleaned?"재정 거래 저장 완료":"저장 완료 · 이전 증빙 정리 실패");
+    await renderFinance({from:$("finance-from").value,to:$("finance-to").value,type:activeType});
    }catch(e){
-    if(uploadedPath){const rm=await supabase.storage.from("momo-receipts").remove([uploadedPath]);if(rm.error)console.warn("업로드 파일 정리 실패",rm.error.message);}
-    message.textContent=e.message;
+    if(uploadedPath&&!writeStarted&&!committed)await discardReceipt(uploadedPath);
+    const warning=committed?"저장 완료 · 목록을 다시 열어 주세요.":writeStarted?"저장 결과를 확인하지 못했습니다. 재입력 전에 거래 목록을 확인해 주세요.":e.message;
+    if(dialog.open)message.textContent=warning;else toast(warning);
    }finally{setBusy(btn,false);close.disabled=false;}
   });
   if(!openModuleDialog(dialog,replaceDialog))dialog.remove();
@@ -3143,17 +3177,17 @@ async function renderFinance(selectedPeriod={}){
   }
   if(canOperate("finance","delete")){
    const remove=act("삭제","button-danger",async()=>{
-    if(!confirm("이 거래를 삭제할까요?"))return;
+    if(remove.disabled||selectedOrg?.id!==organization.id||!dialog.open)return;
+    if(!confirm(transaction.transaction_date+" · "+(income?"수입":"지출")+" · "+transaction.category+" · "+money(transaction.amount)+"\n거래"+(transaction.receipt_path?"와 첨부 증빙을":"를")+" 삭제할까요?"))return;
     setBusy(remove,true,"삭제 중…");
     try{
-     const q=await supabase.from("finance_transactions").delete().eq("organization_id",organization.id).eq("id",transaction.id);
+     const q=await matchFinanceSnapshot(supabase.from("finance_transactions").delete(),organization.id,transaction);
      if(q.error)throw q.error;
-     if(transaction.receipt_path){
-      const rm=await supabase.storage.from("momo-receipts").remove([transaction.receipt_path]);
-      if(rm.error)console.warn("증빙 파일 정리 실패",rm.error.message);
-     }
+     if(!q.data)throw new Error("거래가 변경되었거나 삭제할 수 없습니다. 목록을 다시 열어 주세요.");
+     const cleaned=!transaction.receipt_path||await discardReceipt(transaction.receipt_path);
+     if(selectedOrg?.id!==organization.id||!dialog.open)return;
      closeModuleDialog(dialog);
-     toast("거래 삭제 완료");
+     toast(cleaned?"거래 삭제 완료":"거래 삭제 완료 · 증빙 정리 실패");
      await renderFinance({from:$("finance-from").value,to:$("finance-to").value,type:activeType}).catch(error=>moduleMsg(error.message));
     }catch(error){status.textContent=error.message;}
     finally{setBusy(remove,false);}
@@ -3875,19 +3909,23 @@ async function renderAttendance(){
   if(canSave&&people.length){
    const save=act("출석 저장","button-primary",async()=>{
     if(selectedOrg?.id!==organizationId||savingAttendance)return;
+    if(request!==requestNumber||event.id!==select.value||!host.contains(save))return;
+    const changed=attendanceChanges(inputs,stored);
+    if(!changed.length){hasChanges=false;toast("변경된 출석이 없습니다.");return;}
+    if(!inputs.some(x=>x.person.is_active&&x.checkbox.checked)&&!confirm(event.event_date+" "+event.title+"\n활동 회원 전원이 불참으로 기록됩니다. 저장할까요?"))return;
     savingAttendance=true;
     setBusy(save,true,"저장 중…");
     select.disabled=true;
     for(const {checkbox} of inputs)checkbox.disabled=true;
     try{
      const now=new Date().toISOString();
-     const records=inputs.filter(({person})=>person.is_active).map(({person,checkbox})=>({organization_id:organizationId,event_id:event.id,person_id:person.id,is_present:checkbox.checked,updated_by:currentUserId,updated_at:now}));
+     const records=changed.map(({person,checkbox})=>({organization_id:organizationId,event_id:event.id,person_id:person.id,is_present:checkbox.checked,updated_by:currentUserId,updated_at:now}));
      const q=await supabase.from("attendance_records").upsert(records,{onConflict:"organization_id,event_id,person_id"});
      if(q.error)throw q.error;
      hasChanges=false;
      reports.clear();
-     toast("출석 저장 완료");
-     await load();
+     toast("출석 "+records.length+"명 저장 완료");
+     if(selectedOrg?.id===organizationId&&activeModule==="attendance"&&host.isConnected)await load();
     }catch(error){moduleMsg(error.message);}
     finally{
      savingAttendance=false;
@@ -3952,7 +3990,7 @@ async function renderAttendance(){
       item.checkbox.checked=present;
       item.status.textContent=present?"참석":"불참";
      }
-     hasChanges=true;
+     hasChanges=attendanceChanges(inputs,stored).length>0;
      updateSummary();
      moduleMsg(event.title+" 행사에 "+changes.length+"명의 출석을 불러왔습니다. 내용을 확인한 뒤 ‘출석 저장’을 눌러 주세요.",true);
     }catch(error){
