@@ -49,8 +49,8 @@ if (inviteQueryToken && /^[a-f0-9]{64}$/i.test(inviteQueryToken)) {
 
 import {answerHelp,shortcuts as helpShortcuts} from "./modules/help.mjs?v=20261211-onboarding";
 
-const { moduleRegistry, moduleInfo, moduleCategories, educationModules } = await import("./modules/registry.mjs?v=20261216-edu");
-const { modulePermissionCatalog, modulePermissionActions } = await import("./modules/permissions.mjs");
+import { moduleRegistry, moduleInfo, moduleCategories, educationModules } from "./modules/registry.mjs?v=20261216-edu";
+import { modulePermissionCatalog, modulePermissionActions } from "./modules/permissions.mjs";
 const organizationTemplates = {
  sports:{base:["members","schedule","attendance","notices"],extra:["dues","finance","photos","resources","meals","tournament"]},
  social:{base:["members","schedule","notices"],extra:["dues","finance","photos","resources","meals","attendance"]},
@@ -314,15 +314,20 @@ function accountNickname(userId,fallback=missingNickname){
 function rosterName(person){
  return person.linked_user_id?accountNickname(person.linked_user_id,person.full_name):person.full_name;
 }
-async function loadOrganizationNicknames(organizationId){
- const viewer=currentUserId;
- const rows=await loadPagedRows(()=>supabase.rpc("organization_member_nicknames",{p_org:organizationId}).order("user_id"));
- if(selectedOrg?.id!==organizationId||currentUserId!==viewer)return;
- organizationNicknames=new Map(rows.map(row=>[row.user_id,row.nickname]));
- nicknameOrganization=organizationId;
-}
-function refreshNicknameDirectory(org){
- return loadOrganizationNicknames(org.id).catch(error=>console.warn("별명을 불러오지 못했습니다.",error.message));
+let nicknameRequest=null,nicknameTime=0,nicknameViewer=null;
+function refreshNicknameDirectory(org,reuse=false){
+ const viewer=currentUserId,id=org.id;
+ if(nicknameRequest?.viewer===viewer&&nicknameRequest?.id===id)return nicknameRequest.promise;
+ if(reuse&&nicknameViewer===viewer&&nicknameOrganization===id&&Date.now()-nicknameTime<30000)return Promise.resolve();
+ const job={viewer,id};
+ nicknameRequest=job;
+ job.promise=loadPagedRows(()=>supabase.rpc("organization_member_nicknames",{p_org:id}).order("user_id")).then(rows=>{
+  if(job!==nicknameRequest||selectedOrg?.id!==id||currentUserId!==viewer)return;
+  organizationNicknames=new Map(rows.map(row=>[row.user_id,row.nickname]));
+  nicknameOrganization=id;nicknameViewer=viewer;nicknameTime=Date.now();
+ }).catch(error=>console.warn("별명을 불러오지 못했습니다.",error.message))
+ .finally(()=>{if(nicknameRequest===job)nicknameRequest=null;});
+ return job.promise;
 }
 
 async function callMemberManager(action, payload = {}) {
@@ -969,7 +974,8 @@ function clearWorkspaceIdentity(){
  $("notification-inbox-list").removeAttribute("data-org-id");
  $("notification-inbox-list").replaceChildren();
  currentNickname="";
- nicknameOrganization=null;
+ nicknameOrganization=null;nicknameRequest=null;nicknameViewer=null;nicknameTime=0;
+ if(pendingJoinAlertTimer)clearInterval(pendingJoinAlertTimer);
  organizationNicknames.clear();
  $("user-label").textContent="";
  $("user-label").classList.add("hidden");
@@ -1617,16 +1623,30 @@ async function openOrganizationNotification(item) {
   }
 }
 
+let inboxVersion=0;
 async function loadOrganizationNotifications() {
   const button = $("notification-inbox-btn");
   const badge = $("notification-inbox-count");
   const host = $("notification-inbox-list");
   if (!selectedOrg || !currentUserId || !button || !host) return;
   const org=selectedOrg,viewer=currentUserId;
+  const ticket=++inboxVersion;
+  if(!$("notification-inbox-dialog").open){
+   if(host.dataset.orgId!==org.id){badge.classList.add("hidden");host.replaceChildren();host.dataset.orgId=org.id;}
+   try{
+    const {count,error}=await withListTimeout(supabase.from("organization_notifications").select("id",{count:"exact",head:true})
+     .eq("organization_id",org.id).eq("recipient_user_id",viewer).is("read_at",null));
+    if(error)throw error;
+    if(ticket!==inboxVersion||selectedOrg?.id!==org.id||viewer!==currentUserId)return;
+    badge.textContent=count>99?"99+":String(count||0);
+    badge.classList.toggle("hidden",!count);
+   }catch{if(ticket===inboxVersion)badge.classList.add("hidden");}
+   return;
+  }
   const keep=host.dataset.orgId===org.id&&host.childElementCount>0;
   if(!keep)badge.classList.add("hidden");
   host.dataset.orgId=org.id;
-  const load=startListLoad(host,"알림을 확인하고 있습니다.",{keep,valid:()=>selectedOrg?.id===org.id&&currentUserId===viewer});
+  const load=startListLoad(host,"알림을 확인하고 있습니다.",{keep,valid:()=>ticket===inboxVersion&&selectedOrg?.id===org.id&&currentUserId===viewer});
   try {
     const onlyUnread=$("inbox-unread-only")?.checked===true;
     const scoped=(cols,options)=>supabase.from("organization_notifications").select(cols,options)
@@ -1711,7 +1731,10 @@ $("notification-mark-all-read").addEventListener("click",async()=>{
   finally{setBusy(button,false);}
 });
 
+let joinVersion=0;
 async function refreshPendingJoinAlert(showNewRequest = true) {
+  const org=selectedOrg,viewer=currentUserId,version=++joinVersion;
+  const current=()=>version===joinVersion&&selectedOrg?.id===org?.id&&currentUserId===viewer;
   const button = $("pending-join-alert");
   if (!button || !selectedOrg || !canManageOrg(selectedOrg)) return;
   try {
@@ -1719,6 +1742,7 @@ async function refreshPendingJoinAlert(showNewRequest = true) {
       .select("id", { count:"exact", head:true })
       .eq("organization_id", selectedOrg.id).eq("status", "pending");
     if (error) throw error;
+    if(!current())return;
     const total = count || 0;
     if (showNewRequest && pendingJoinAlertCount !== null && total > pendingJoinAlertCount) {
       toast("새 가입 신청 " + (total - pendingJoinAlertCount) + "건이 도착했습니다.");
@@ -1729,6 +1753,7 @@ async function refreshPendingJoinAlert(showNewRequest = true) {
     button.classList.toggle("hidden", total === 0);
     button.setAttribute("aria-label", "가입 승인 대기 " + total + "건");
   } catch (error) {
+    if(!current())return;
     button.classList.add("hidden");
     console.warn("가입 신청 알림을 불러오지 못했습니다.", error);
   }
@@ -1755,14 +1780,16 @@ async function openOrganization(org,{showSetup=false}={}){
  $("org-backup-btn")?.classList.toggle("hidden",!canManageOrg(org));
  $("module-settings-btn").classList.toggle("hidden",!canConfigureModules(org));
  pendingJoinAlertCount = null;
- $("pending-join-alert").classList.toggle("hidden",!canManageOrg(org));
+ $("pending-join-alert").classList.add("hidden");
+ $("notification-inbox-count").classList.add("hidden");
  if (pendingJoinAlertTimer) clearInterval(pendingJoinAlertTimer);
  await Promise.all([loadManagerPermissionState(org),refreshNicknameDirectory(org),renderOrganizationModules(org)]);
  if(selectedOrg?.id!==org.id)return;
  showView("workspace-view");
- await refreshPendingJoinAlert(false);
+ refreshPendingJoinAlert(false);
+ if(pendingJoinAlertTimer)clearInterval(pendingJoinAlertTimer);
  pendingJoinAlertTimer = setInterval(() => {
-   if (selectedOrg?.id === org.id && !$("workspace-view").classList.contains("hidden")) {
+   if (!document.hidden && selectedOrg?.id === org.id && !$("workspace-view").classList.contains("hidden")) {
      refreshPendingJoinAlert(true);
      loadOrganizationNotifications();
    }
@@ -2558,7 +2585,7 @@ async function openModule(key){
  activeModule=key;$("module-title").textContent=memberTerms(moduleInfo[key]?.[1]||"모임 관리");$("module-content").replaceChildren();moduleMsg("");if(!openModuleDialog($("module-dialog")))return;
  try{
   const org=selectedOrg;
-  if(org)await refreshNicknameDirectory(org);
+  if(org)await refreshNicknameDirectory(org,true);
   if(selectedOrg?.id!==org?.id||activeModule!==key||!$("module-dialog").open)return;
   if(key==="members")await renderPeople();
   else if(key==="dues")await renderDues();
@@ -4522,8 +4549,19 @@ if ("serviceWorker" in navigator && window.isSecureContext) {
     .catch(error => console.warn("모모 서비스 워커 등록 실패:",error));
 }
 setInterval(()=>{
-  if(!$("dashboard-view").classList.contains("hidden")) loadDashboardNotifications();
+  if(!document.hidden&&!$("dashboard-view").classList.contains("hidden"))loadDashboardNotifications();
 },60000);
+let hiddenSince=0;
+document.addEventListener("visibilitychange",()=>{
+ if(document.hidden){hiddenSince=Date.now();return;}
+ if(!currentUserId||!hiddenSince||Date.now()-hiddenSince<30000)return;
+ hiddenSince=0;
+ if(!$("dashboard-view").hidden)loadDashboardNotifications();
+ else if(!$("workspace-view").hidden&&selectedOrg){
+  refreshPendingJoinAlert(true);
+  loadOrganizationNotifications();
+ }
+});
 
 // 확장 모듈 v2: 일정, 공지, 사진첩, 자료실, 식사 참석
 function makeTextArea(label,id,value,placeholder){
@@ -6052,43 +6090,119 @@ async function renderPhotos(){
  root.append(finder.box);
  let version=0;
  const grid=el("div",null,"photo-grid");root.append(grid);
+ const org=selectedOrg,viewer=currentUserId,dialog=$("module-dialog");
+ const current=()=>grid.isConnected&&dialog.open&&activeModule==="photos"&&selectedOrg?.id===org.id&&currentUserId===viewer;
+ let observer=null;
+ let cleanup=()=>{};
+ const stop=()=>{version++;cleanup();observer?.disconnect();};
+ dialog.addEventListener("close",stop,{once:true});
  async function load(){
-  const request=++version;
-  const q=await supabase.from("organization_photos").select("id,storage_path,caption,uploaded_by,created_at").eq("organization_id",selectedOrg.id).order("created_at",{ascending:false});if(q.error)throw q.error;
-  if(request!==version||!grid.isConnected)return;
-  grid.replaceChildren();
-  const entries=[];
-  finder.set(entries);
-  finder.box.hidden=true;
-  const loading=el("p","사진을 불러오는 중…","muted");
+  if(!current())return;
+  stop();
+  const request=version,valid=()=>version===request&&current();
+  grid.replaceChildren();finder.set([]);finder.box.hidden=true;
+  const loading=el("p","사진 목록을 불러오는 중…","muted");
   grid.before(loading);
-  try{
-  for(const p of q.data||[]){
-   const signed=await supabase.storage.from("momo-photos").createSignedUrl(p.storage_path,3600);if(request!==version||!grid.isConnected)return;if(signed.error){console.warn("사진 URL 생성 실패",signed.error.message);continue;}
-   const card=el("article",null,"photo-card"),img=el("img");img.src=signed.data.signedUrl;img.alt=p.caption||"모임 사진";img.loading="lazy";card.append(img);
-   if(p.caption)card.append(el("p",p.caption));card.append(el("small",new Date(p.created_at).toLocaleString("ko-KR")));
-   if(p.uploaded_by===currentUserId||canOperate("photos","delete"))card.append(act("삭제","button-danger",async()=>{if(!confirm("이 사진을 삭제할까요?"))return;const del=await supabase.from("organization_photos").delete().eq("organization_id",selectedOrg.id).eq("id",p.id);if(del.error){moduleMsg(del.error.message);return;}const rm=await supabase.storage.from("momo-photos").remove([p.storage_path]);if(rm.error)console.warn("사진 파일 정리 실패",rm.error.message);toast("사진이 삭제되었습니다.");await load();}));
+  const queue=new Set(),jobs=new Map();
+  let running=0;
+  function pump(){
+   if(!valid()||document.hidden)return;
+   while(running<4&&queue.size){
+    const card=queue.values().next().value;queue.delete(card);
+    const job=jobs.get(card);
+    if(!job||job.busy)continue;
+    running++;job.busy=true;
+    observer?.unobserve(card);
+    job.run().finally(()=>{job.busy=false;running--;pump();});
+   }
+  }
+  if(typeof IntersectionObserver==="function"){
+   observer=new IntersectionObserver(entries=>{
+    if(!valid())return;
+    for(const entry of entries){
+     if(entry.isIntersecting)queue.add(entry.target);else queue.delete(entry.target);
+    }
+    pump();
+   },{root:dialog,rootMargin:"320px 0px"});
+  }
+  const resume=()=>{if(!document.hidden)pump();};
+  document.addEventListener("visibilitychange",resume);
+  cleanup=()=>document.removeEventListener("visibilitychange",resume);
+  function appendPhoto(p){
+   const card=el("article",null,"photo-card"),img=el("img");
+   img.alt=p.caption||"모임 사진";img.loading="lazy";img.decoding="async";
+   const placeholder=el("div","사진 불러오는 중…","muted");
+   placeholder.style.cssText="min-height:110px;display:grid;place-items:center;background:#f1f5f9";
+   card.append(placeholder);
+   if(p.caption)card.append(el("p",p.caption));
+   card.append(el("small",new Date(p.created_at).toLocaleString("ko-KR")));
+   function retry(){
+    if(!valid())return;
+    if(img.parentNode)img.replaceWith(placeholder);
+    placeholder.replaceChildren(act("사진 다시 불러오기","button-ghost",()=>{
+     placeholder.textContent="불러오는 중…";queue.add(card);pump();
+    }));
+   }
+   jobs.set(card,{run:async()=>{
+    try{
+     const signed=await supabase.storage.from("momo-photos").createSignedUrl(p.storage_path,3600);
+     if(!valid())return;
+     if(signed.error||!signed.data?.signedUrl){retry();return;}
+     img.onerror=retry;
+     img.onload=()=>jobs.delete(card);
+     img.src=signed.data.signedUrl;placeholder.replaceWith(img);
+    }catch{retry();}
+   }});
+   if(p.uploaded_by===viewer||canOperate("photos","delete")){
+    const remove=act("삭제","button-danger",async()=>{
+     if(!valid()||remove.disabled||!confirm("이 사진을 삭제할까요?"))return;
+     remove.disabled=true;
+     try{
+      const del=await supabase.from("organization_photos").delete().eq("organization_id",org.id).eq("id",p.id).select("id").single();
+      if(del.error)throw del.error;
+      const rm=await supabase.storage.from("momo-photos").remove([p.storage_path]);
+      if(!valid())return;
+      toast(rm.error?"사진 삭제 완료 · 파일 정리 실패":"사진이 삭제되었습니다.");
+      await load();
+     }catch(error){if(current())moduleMsg(error.message);}
+     finally{remove.disabled=false;}
+    });
+    card.append(remove);
+   }
    grid.append(card);
-   entries.push([card,[p.caption,boardDate(p.created_at)].join(" ")]);
-   finder.add(card,entries[entries.length-1][1]);finder.box.hidden=false;
+   finder.add(card,[p.caption,boardDate(p.created_at)].join(" "));
+   if(observer)observer.observe(card);else{queue.add(card);pump();}
   }
-  if(!grid.children.length)grid.append(el("p",q.data?.length?"사진을 불러오지 못했습니다. 다시 열어 주세요.":"아직 등록된 사진이 없습니다.","muted"));
-  }finally{
-   loading.remove();
-   if(request===version){finder.set(entries);finder.box.hidden=!entries.length;}
-  }
+  try{
+   const size=250;
+   for(let offset=0;valid();offset+=size){
+    const q=await supabase.from("organization_photos").select("id,storage_path,caption,uploaded_by,created_at")
+     .eq("organization_id",org.id).order("created_at",{ascending:false}).order("id").range(offset,offset+size-1);
+    if(!valid())return;
+    if(q.error)throw q.error;
+    for(const p of q.data)appendPhoto(p);
+    finder.box.hidden=!grid.children.length;
+    if(q.data.length<size)break;
+    loading.textContent=grid.children.length+"장 확인 · 목록을 더 불러오는 중…";
+   }
+   if(valid()&&!grid.children.length)grid.append(el("p","아직 등록된 사진이 없습니다.","muted"));
+  }catch(error){
+   if(valid())grid.append(act("사진 목록 다시 불러오기","button-ghost",load));
+  }finally{loading.remove();}
  }
- form.addEventListener("submit",async e=>{e.preventDefault();const files=[...input.files||[]];if(!files.length)return moduleMsg("사진을 선택해 주세요.");if(files.length>12)return moduleMsg("한 번에 최대 12장까지 올릴 수 있습니다.");setBusy(upload,true,"업로드 중…");moduleMsg("");
+ form.addEventListener("submit",async e=>{e.preventDefault();if(!current()||upload.disabled)return;const captionText=caption.querySelector("input").value.trim()||null;const files=[...input.files||[]];if(!files.length)return moduleMsg("사진을 선택해 주세요.");if(files.length>12)return moduleMsg("한 번에 최대 12장까지 올릴 수 있습니다.");setBusy(upload,true,"업로드 중…");moduleMsg("");
   const uploadedPaths=[],savedPaths=[];
   try{
    for(const file of files){
+    if(!current())return;
     if(!["image/jpeg","image/png","image/webp"].includes(file.type)||file.size>10*1024*1024)throw new Error("JPG, PNG, WEBP 형식의 10MB 이하 사진만 올릴 수 있습니다.");
-    const ext=file.type==="image/jpeg"?"jpg":file.type.split("/")[1],path=selectedOrg.id+"/"+crypto.randomUUID()+"."+ext;
+    const ext=file.type==="image/jpeg"?"jpg":file.type.split("/")[1],path=org.id+"/"+crypto.randomUUID()+"."+ext;
     const up=await supabase.storage.from("momo-photos").upload(path,file,{contentType:file.type,upsert:false});if(up.error)throw up.error;uploadedPaths.push(path);
-    const ins=await supabase.from("organization_photos").insert({organization_id:selectedOrg.id,storage_path:path,caption:$("photo-caption").value.trim()||null,uploaded_by:currentUserId});if(ins.error)throw ins.error;savedPaths.push(path);
+    const ins=await supabase.from("organization_photos").insert({organization_id:org.id,storage_path:path,caption:captionText,uploaded_by:viewer});if(ins.error)throw ins.error;savedPaths.push(path);
    }
-   input.value="";$("photo-caption").value="";toast("사진 업로드 완료");await load();
-  }catch(err){const orphaned=uploadedPaths.filter(path=>!savedPaths.includes(path));if(orphaned.length){const rm=await supabase.storage.from("momo-photos").remove(orphaned);if(rm.error)console.warn("업로드 실패 파일 정리 실패",rm.error.message);}moduleMsg(err.message);}
+   if(!current())return;
+   input.value="";caption.querySelector("input").value="";toast("사진 업로드 완료");await load();
+  }catch(err){const orphaned=uploadedPaths.filter(path=>!savedPaths.includes(path));if(orphaned.length){const rm=await supabase.storage.from("momo-photos").remove(orphaned);if(rm.error)console.warn("업로드 실패 파일 정리 실패",rm.error.message);}if(current())moduleMsg(err.message);}
   finally{setBusy(upload,false);}
  });
  await load();
