@@ -478,6 +478,51 @@ async function loadInviteLinks() {
     if(load.current())listLoadError(host,err,loadInviteLinks);
   }finally{load.finish();}
 }
+function beginMemberChange(row,button,label){
+ if(row.dataset.saving||button.disabled)return null;
+ row.dataset.saving="yes";
+ const enabled=Array.from(row.querySelectorAll("button,select,input")).filter(node=>!node.disabled);
+ setBusy(button,true,label);
+ for(const node of enabled)node.disabled=true;
+ return ()=>{
+  setBusy(button,false);
+  for(const node of enabled)node.disabled=false;
+  delete row.dataset.saving;
+ };
+}
+function membershipFinder(list,members){
+ const bar=el("div"),field=el("input"),filter=el("select"),count=el("span"),entries=[];
+ bar.style.cssText="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:8px 0";
+ field.type="search";field.placeholder="별명 검색";field.setAttribute("aria-label","회원 별명 검색");
+ filter.setAttribute("aria-label","가입 상태 선택");
+ for(const [key,title] of [["","전체"],["pending","승인 대기"],["active","이용 중"],["invited","초대 대기"],["suspended","이용 정지"],["revoked","취소·거절"]]){
+  const n=key?members.filter(m=>m.status===key).length:members.length;
+  filter.append(new Option(title+" "+n+"명",key));
+ }
+ for(const control of [field,filter])control.style.cssText="flex:1 1 130px;min-width:0;max-width:100%;min-height:44px;font-size:16px";
+ count.setAttribute("role","status");count.style.flexBasis="100%";
+ const normalize=s=>s.toLowerCase().replace(/\s/g,"");
+ function apply(){
+  const term=normalize(field.value);
+  let n=0;
+  for(const [row,status,name] of entries){
+   if((!filter.value||status===filter.value)&&name.includes(term)){row.style.removeProperty("display");n++;}
+   else row.style.setProperty("display","none","important");
+  }
+  count.textContent=n?"표시 "+n+"명 / 전체 "+members.length+"명":"조건에 맞는 회원이 없습니다.";
+ }
+ const reset=act("전체 보기","button-ghost",()=>{filter.value=field.value="";delete list.dataset.pending;apply();});
+ filter.onchange=()=>{delete list.dataset.pending;apply();};field.oninput=apply;
+ bar.append(filter,field,reset,count);list.append(bar);
+ return {add(row,status,name){entries.push([row,status,normalize(name)]);},apply};
+}
+function showPendingMembers(){
+ if(!selectedOrg||!canManageOrg(selectedOrg))return;
+ $("members-permissions-btn").click();
+ const list=$("membership-list");
+ list.dataset.pending="yes";
+ list.scrollIntoView({block:"start"});
+}
 async function loadMembershipManagement() {
   if (!selectedOrg || !canManageOrg(selectedOrg)) return;
   const list = $("membership-list");
@@ -512,7 +557,8 @@ async function loadMembershipManagement() {
       list.append(empty);
       return;
     }
-    members.forEach(member => {
+    const finder=membershipFinder(list,members);
+    [...members].sort((a,b)=>Number(b.status==="pending")-Number(a.status==="pending")).forEach(member => {
       const row = document.createElement("div");
       row.className = "membership-row";
       const details = document.createElement("div");
@@ -545,14 +591,14 @@ async function loadMembershipManagement() {
       save.disabled = !canEditTarget;
       save.addEventListener("click", async () => {
         if (roleSelect.value === member.role) return toast("변경된 권한이 없습니다.");
-        setBusy(save, true, "저장 중…");
+        const finish=beginMemberChange(row,save,"저장 중…");if(!finish)return;
         try {
           await callMemberManager("update_role", { user_id: member.user_id, role: roleSelect.value });
           toast(memberTerms("회원 권한이 변경되었습니다."));
           await loadMembershipManagement();
         } catch (err) {
           message("membership-message", err.message);
-          setBusy(save, false);
+          finish();
         }
       });
       const statusButton = document.createElement("button");
@@ -563,8 +609,8 @@ async function loadMembershipManagement() {
       statusButton.addEventListener("click", async () => {
         const nextStatus = member.status === "active" ? "suspended" : member.status === "invited" ? "revoked" : "active";
         const prompt = member.status === "pending" ? "가입 신청을 승인할까요?" : nextStatus === "suspended" ? "이 회원의 모임 이용을 정지할까요?" : nextStatus === "revoked" ? "이 초대를 취소할까요?" : "이 회원의 모임 이용을 다시 허용할까요?";
-        if (!confirm(prompt)) return;
-        setBusy(statusButton, true, "처리 중…");
+        if (!confirm(name.textContent+" · "+prompt)) return;
+        const finish=beginMemberChange(row,statusButton,"처리 중…");if(!finish)return;
         try {
           await callMemberManager("set_status", { user_id: member.user_id, status: nextStatus });
           toast(member.status === "pending" ? "가입 신청을 승인했습니다." : nextStatus === "suspended" ? "회원 이용이 정지되었습니다." : nextStatus === "active" ? "회원 이용이 허용되었습니다." : "초대가 취소되었습니다.");
@@ -572,7 +618,7 @@ async function loadMembershipManagement() {
           await refreshPendingJoinAlert(false);
         } catch (err) {
           message("membership-message", err.message);
-          setBusy(statusButton, false);
+          finish();
         }
       });
       controls.append(roleSelect, save, statusButton);
@@ -582,13 +628,14 @@ async function loadMembershipManagement() {
         rejectButton.className = "button button-danger membership-status";
         rejectButton.textContent = "신청 거절";
         rejectButton.addEventListener("click", async () => {
-          if (!confirm("이 회원의 가입 신청을 거절할까요?")) return;
-          setBusy(rejectButton,true,"처리 중…");
+          if (!confirm(name.textContent+" · 가입 신청을 거절할까요?")) return;
+          const finish=beginMemberChange(row,rejectButton,"처리 중…");if(!finish)return;
           try {
             await callMemberManager("set_status",{user_id:member.user_id,status:"revoked"});
             toast("가입 신청을 거절했습니다.");
             await loadMembershipManagement();
-          } catch(err) { message("membership-message",err.message); setBusy(rejectButton,false); }
+            await refreshPendingJoinAlert(false);
+          } catch(err) { message("membership-message",err.message); finish(); }
         });
         controls.append(rejectButton);
       }
@@ -644,7 +691,7 @@ async function loadMembershipManagement() {
         savePermissions.textContent = configured ? "권한 변경 저장" : "이 권한으로 설정";
         savePermissions.addEventListener("click", async () => {
           if (!canManageOrg(selectedOrg) || member.role !== "manager") return;
-          setBusy(savePermissions, true, "저장 중…");
+          const finish=beginMemberChange(row,savePermissions,"저장 중…");if(!finish)return;
           try {
             const grants = [...actionInputs.entries()]
               .map(([moduleKey, inputs]) => ({
@@ -666,7 +713,7 @@ async function loadMembershipManagement() {
           } catch (err) {
             message("membership-message", "모듈별 권한 저장 실패: " + (err.message || "다시 시도해 주세요."));
           } finally {
-            setBusy(savePermissions, false);
+            finish();
           }
         });
         const auditButton = document.createElement("button");
@@ -714,7 +761,13 @@ async function loadMembershipManagement() {
       row.append(details, controls);
       if (permissionEditor) row.append(permissionEditor);
       list.append(row);
+      finder.add(row,member.status,name.textContent);
     });
+    finder.apply();
+    if(list.dataset.pending==="yes"){
+     const filter=list.querySelector("select");filter.value="pending";finder.apply();
+     list.scrollIntoView({block:"start"});
+    }
   } catch (err) {
     if(load.current())listLoadError(list,err,loadMembershipManagement);
   }finally{load.finish();}
@@ -722,6 +775,7 @@ async function loadMembershipManagement() {
 let inviteDialogVersion=0;
 $("members-permissions-btn").addEventListener("click", async () => {
   if (!selectedOrg || !canManageOrg(selectedOrg)) return;
+  delete $("membership-list").dataset.pending;
   inviteDialogVersion++;
   if($("membership-link-create").disabled)setBusy($("membership-link-create"),false);
   $("membership-link-url").value="";
@@ -794,6 +848,7 @@ $("membership-invite-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!selectedOrg || !canManageOrg(selectedOrg)) return;
   const button = $("membership-invite-submit");
+  if(button.disabled)return;
   setBusy(button, true, "초대 중…");
   message("membership-invite-message", "");
   try {
@@ -1505,7 +1560,7 @@ async function openOrganizationNotification(item) {
   try {
     $("notification-inbox-dialog").close();
     if (item.notification_type === "join_request") {
-      $("members-permissions-btn").click();
+      showPendingMembers();
     } else {
       await openModule(notificationModules.get(item.notification_type));
       if (selectedOrg?.id !== organization.id) return;
@@ -1540,31 +1595,41 @@ async function loadOrganizationNotifications() {
   host.dataset.orgId=org.id;
   const load=startListLoad(host,"알림을 확인하고 있습니다.",{keep,valid:()=>selectedOrg?.id===org.id&&currentUserId===viewer});
   try {
-    const {data,error}=await withListTimeout(supabase.from("organization_notifications")
-      .select("id,notification_type,title,body,target_id,created_at,read_at")
-      .eq("organization_id",org.id).eq("recipient_user_id",viewer)
-      .order("created_at",{ascending:false}).limit(50));
+    const onlyUnread=$("inbox-unread-only")?.checked===true;
+    const scoped=(cols,options)=>supabase.from("organization_notifications").select(cols,options)
+      .eq("organization_id",org.id).eq("recipient_user_id",viewer);
+    let query=scoped("id,notification_type,title,body,target_id,created_at,read_at");
+    if(onlyUnread)query=query.is("read_at",null);
+    const [result,total]=await withListTimeout(Promise.all([
+      query.order("created_at",{ascending:false}).order("id",{ascending:false}).limit(50),
+      scoped("id",{count:"exact",head:true}).is("read_at",null)
+    ]));
     if(!load.current())return;
-    if(error)throw error;
-    const rows = data || [];
-    const unread = rows.filter(item => !item.read_at).length;
-    badge.textContent = unread > 99 ? "99+" : String(unread);
-    badge.classList.toggle("hidden", unread === 0);
+    if(result.error)throw result.error;
+    const rows=result.data||[];
+    const unread=total.error?null:total.count;
+    badge.textContent=unread>99?"99+":String(unread??0);
+    badge.classList.toggle("hidden",!unread);
     host.replaceChildren();
-    if (!rows.length) host.append(el("p","아직 도착한 알림이 없습니다.","muted"));
+    host.append(el("p",(unread==null?"안 읽은 개수 확인 실패":"안 읽은 알림 "+unread+"건")+" · 최근 최대 50건 표시","muted"));
+    if(!rows.length)host.append(el("p",onlyUnread?"안 읽은 알림이 없습니다.":"아직 도착한 알림이 없습니다.","muted"));
     rows.forEach(item => {
       const card = el("article",null,"notification-item" + (item.read_at ? " is-read" : " is-unread"));
       card.dataset.notificationId=item.id;
       const copy = el("div",null,"notification-copy");
       copy.append(el("strong",item.title),el("p",item.body || ""),el("small",new Date(item.created_at).toLocaleString("ko-KR")));
       const actions = el("div",null,"notification-actions");
-      if (!item.read_at) actions.append(act("읽음 처리","button-ghost",async()=>{
+      if (!item.read_at) actions.append(act("읽음 처리","button-ghost",async event=>{
+        const read=event.currentTarget;
+        if(read.disabled||viewer!==currentUserId||selectedOrg?.id!==org.id)return;
+        setBusy(read,true,"처리 중…");
         try {
           const { error: updateError } = await supabase.from("organization_notifications")
-            .update({read_at:new Date().toISOString()}).eq("id",item.id).eq("organization_id",selectedOrg.id);
-          if (updateError) throw updateError;
-          await loadOrganizationNotifications();
-        } catch(err) { toast("알림 상태를 변경하지 못했습니다."); console.warn(err); }
+            .update({read_at:new Date().toISOString()}).eq("id",item.id).eq("organization_id",org.id).eq("recipient_user_id",viewer).is("read_at",null);
+          if(updateError)throw updateError;
+          if(viewer===currentUserId&&selectedOrg?.id===org.id)await loadOrganizationNotifications();
+        } catch(err) { toast("알림 상태를 변경하지 못했습니다. 다시 시도해 주세요."); console.warn(err); }
+        finally{setBusy(read,false);}
       }));
       if (canOpenOrganizationNotification(item, selectedOrg)) {
         const label = item.notification_type === "join_request" ? "가입 신청 확인" : "내용 보기";
@@ -1581,20 +1646,23 @@ async function loadOrganizationNotifications() {
 }
 $("notification-inbox-btn").addEventListener("click",async()=>{
   if (!selectedOrg) return;
+  if($("inbox-unread-only"))$("inbox-unread-only").checked=false;
   $("notification-inbox-dialog").showModal();
   loadOrganizationNotifications();
   loadOrganizationNotificationPreferences().catch(error=>{toast("알림 설정을 불러오지 못했습니다.");console.warn(error);});
 });
 $("notification-pref-save").addEventListener("click",async()=>{
-  const button=$("notification-pref-save");setBusy(button,true,"저장 중…");
+  const button=$("notification-pref-save");if(button.disabled)return;setBusy(button,true,"저장 중…");
   try { await saveOrganizationNotificationPreferences(); }
   catch(error) { toast(error.message || "알림 설정 저장에 실패했습니다."); console.warn(error); }
   finally { setBusy(button,false); }
 });
 $("notification-inbox-close").addEventListener("click",()=>$("notification-inbox-dialog").close());
+$("inbox-unread-only")?.addEventListener("change",loadOrganizationNotifications);
 $("notification-mark-all-read").addEventListener("click",async()=>{
   const button=$("notification-mark-all-read");
-  if(!selectedOrg||!currentUserId)return;
+  if(button.disabled||!selectedOrg||!currentUserId)return;
+  if(!confirm("이 모임에서 아직 읽지 않은 알림을 모두 읽음으로 표시할까요? 화면에 보이지 않는 알림도 포함됩니다."))return;
   setBusy(button,true,"처리 중…");
   try{
     const {error}=await supabase.from("organization_notifications")
@@ -1634,7 +1702,7 @@ async function refreshPendingJoinAlert(showNewRequest = true) {
 }
 
 $("pending-join-alert").addEventListener("click", () => {
-  if (selectedOrg && canManageOrg(selectedOrg)) $("members-permissions-btn").click();
+  showPendingMembers();
 });
 
 async function openOrganization(org,{showSetup=false}={}){
