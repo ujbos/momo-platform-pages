@@ -1272,3 +1272,38 @@ input,select,textarea{font-size:16px}
 #personal-home select{min-width:0;flex:1}
 #dashboard-notifications select{min-width:0;flex:1 1 110px}
 @media(max-width:540px){#personal-home label{width:100%}.personal-row select{font-size:16px}#personal-tools{padding:10px}}
+
+/* Shared dialog controls and narrow screens */
+dialog.dialog .close-btn{
+ min-width:44px;min-height:44px;flex:0 0 44px;padding:0;
+ font-size:26px;line-height:1;color:#263b56;background:#edf2f8
+}
+.dialog-head{gap:10px;align-items:center}
+.dialog-head>div{min-width:0;overflow-wrap:anywhere}
+.dialog-head h2{line-height:1.35}
+:where(button,a,input,select,textarea,summary,[tabindex]):focus-visible{
+ outline:3px solid #2463b2;outline-offset:2px
+}
+.dialog .fine-print,.dialog .muted,.app-shell .fine-print{font-size:14px;line-height:1.55;color:#526278}
+@media(max-width:600px){
+ .app-shell{padding-inline:12px}
+ dialog.dialog{padding:16px;max-width:calc(100vw - 16px);max-height:92dvh;overscroll-behavior:contain}
+ dialog.dialog .dialog-head h2{font-size:20px;margin-block:6px}
+ .app-shell .button,dialog.dialog .button{
+   min-height:44px;height:auto;white-space:normal;line-height:1.35;
+   font-size:15px;overflow-wrap:anywhere;max-width:100%
+ }
+ dialog.dialog :is(input:not([type=checkbox],[type=radio],[type=hidden],[type=range],[type=color],[type=file]),select,textarea),
+ .app-shell :is(input[type=search],input[type=email],input[type=password],select){
+   font-size:16px;min-height:44px;min-width:0;max-width:100%;box-sizing:border-box
+ }
+ dialog.dialog input[type=file]{max-width:100%;min-width:0}
+ #module-content :is(.resource-card,.notice-card,.photo-card) :is(p,strong,a){overflow-wrap:anywhere;line-height:1.55}
+ #module-content .module-actions{flex-wrap:wrap;gap:6px}
+ #module-content .module-actions .button{font-size:15px;padding:8px 10px}
+ #module-content .module-table-wrap{max-width:100%;overscroll-behavior-x:contain}
+ #module-content .module-table :is(td,th){font-size:14px;line-height:1.45}
+ #module-content .module-table .button{font-size:14px;min-height:44px}
+ #module-content .resource-card>a{display:inline-flex;align-items:center;min-height:44px}
+ #module-content .photo-card img{max-width:100%}
+}
