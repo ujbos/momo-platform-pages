@@ -102,3 +102,45 @@ function matchReport(q){
  }
  return null;
 }
+
+
+export const draftKinds=Object.freeze({notice:"공지 초안",schedule:"일정 등록 준비",checklist:"행사 준비 목록",report:"월간 운영보고서"});
+export function draftKind(text){
+ const q=text.replace(/\s/g,"");
+ if(/삭제|취소|수정|철회|자동발송|지난달|다음달/.test(q))return null;
+ if(/(월간|이번달)(운영)?보고서/.test(q))return "report";
+ if(/준비(목록|리스트|체크리스트)|행사체크리스트/.test(q))return "checklist";
+ if(/공지(사항)?(문|초안|작성|만들|써)/.test(q))return "notice";
+ if(/일정(등록준비|초안|작성|만들|등록해)/.test(q))return "schedule";
+ return null;
+}
+export function draftFields(text,today){
+ const date=text.match(/(\d{4})[-./](\d{1,2})[-./](\d{1,2})(?!\d)/);
+ const time=text.match(/(?:^|\s)([01]?\d|2[0-3]):([0-5]\d)(?!\d)/);
+ let day="";
+ if(date){
+  const fmt=[date[1],date[2].padStart(2,"0"),date[3].padStart(2,"0")].join("-");
+  const value=new Date(fmt+"T00:00:00Z");
+  if(Number.isFinite(+value)&&value.toISOString().slice(0,10)===fmt)day=fmt;
+ }else if(/내일/.test(text))day=new Date(Date.parse(today+"T00:00:00Z")+86400000).toISOString().slice(0,10);
+ else if(/오늘/.test(text))day=today;
+ const title=text.split(/공지(?:사항)?\s*(?:문|초안|작성|만들|써)|일정\s*(?:등록\s*준비|초안|작성|만들|등록해)|(?:행사\s*)?(?:준비\s*(?:목록|리스트|체크리스트)|체크리스트)/)[0]
+  .replace(date?.[0]||"","").replace(time?.[0]||""," ").replace(/오늘|내일/g,"").trim();
+ return {title,date:day,time:time?time[1].padStart(2,"0")+":"+time[2]:"",place:""};
+}
+export function buildDraft(kind,org,fields){
+ const {title,date,time,place}=fields;
+ const name=title.trim()||"모임 행사";
+ const when=[date,time].filter(Boolean).join(" ");
+ if(kind==="checklist"){
+  const tasks=["참석 인원과 응답 마감일 확인","장소 예약과 이용 시간 확인","준비물과 담당자 배정"];
+  if(/축구|운동|풋살|경기/.test(name))tasks.push("팀 편성과 유니폼 색상 확인","공과 조끼 준비");
+  if(/식사|송년|회식|신년/.test(name))tasks.push("예약 인원과 메뉴 확정","식사비와 분담 방식 확인");
+  if(/캠핑|산행|등산/.test(name))tasks.push("집결지와 이동 경로 공지","기상 상황 확인");
+  return [...tasks,"최종 안내 공지","행사 후 영수증 정리와 정산"].join("\n");
+ }
+ return ["안녕하세요. "+org+"입니다.",name+" 안내드립니다.","",when&&"일시 · "+when,place&&"장소 · "+place,"참석 가능 여부를 알려 주세요. 감사합니다."].filter(v=>v).join("\n");
+}
+export function reportText(name,today,sections){
+ return [name+" 월간 운영보고서",today.slice(0,7)+"-01 ~ "+today+" (한국 시간)","회원 수는 현재 기준이며 회비는 납부 표시 기준입니다.",...sections].join("\n\n");
+}
