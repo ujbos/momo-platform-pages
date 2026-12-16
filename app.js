@@ -1,3 +1,5 @@
+import {calculateFinanceBalance,duesSnapshot,sumWon,eventSnapshot,summarizeAttendancePeriod} from "./modules/reports.mjs?v=1";
+import {withListTimeout,loadPagedRows,readMessage,recentWithoutPins} from "./modules/reads.mjs?v=1";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const SUPABASE_URL = "https://oxnzwlkcurqrralspvss.supabase.co";
@@ -170,12 +172,7 @@ function listLoadError(host,error,retry){
  state.append(status,act("다시 시도","button-ghost",retry));
  host.replaceChildren(state);
 }
-function withListTimeout(query){
- let timeout;
- return Promise.race([query,new Promise((_,reject)=>{
-  timeout=setTimeout(()=>reject(Object.assign(new Error("응답 지연"),{code:"LIST_TIMEOUT"})),12000);
- })]).finally(()=>clearTimeout(timeout));
-}
+
 
 function message(id, text, ok=false) { const el = $(id); el.textContent = text; el.style.color = ok ? "#31845c" : "#b34a3c"; }
 function toast(text) { const el = $("toast"); el.textContent = text; el.classList.add("show"); setTimeout(() => el.classList.remove("show"), 2600); }
@@ -1370,7 +1367,7 @@ function personalTools(org,cards){
  const user=currentUserId,prefs=personalStore(user,org.id);
  const valid=()=>currentUserId===user&&selectedOrg?.id===org.id;
  const keys=values=>Array.isArray(values)?[...new Set(values.map(key=>educationCardKey(key,educationKeys(org))).filter(key=>cards.has(key)))]:[];
- const favorites=new Set(keys(prefs.pinned));
+ const checks=new Map(),favorites=new Set(keys(prefs.pinned));
  let recent=keys(prefs.recent).slice(0,5);
  const label=key=>cards.get(key).querySelector("h3").textContent;
  const options=$("pin-options"),edit=$("pin-edit");
@@ -1388,11 +1385,24 @@ function personalTools(org,cards){
   });
   $("pinned").replaceChildren(...[...favorites].map(shortcut));
   if(!favorites.size)$("pinned").append(el("small","편집을 눌러 자주 쓰는 항목을 선택하세요.","muted"));
-  $("recent-wrap").hidden=!recent.length;
-  $("recent-tools").replaceChildren(...recent.map(shortcut));
+  const unpinned=recentWithoutPins(recent,favorites);
+  $("recent-wrap").hidden=!unpinned.length&&!recent.length;
+  $("recent-tools").replaceChildren(...unpinned.map(key=>{
+   const row=el("span",null,"recent-pair");
+   const pin=act("☆ 고정","button-ghost",()=>{
+    if(!valid())return;
+    favorites.add(key);checks.get(key).checked=true;
+    savePersonal(user,org.id,{pinned:[...favorites]});paint();
+    toast(label(key)+" 즐겨찾기에 추가했습니다.");
+    $("pinned").lastElementChild?.focus();
+   });
+   pin.setAttribute("aria-label",label(key)+" 즐겨찾기에 고정");
+   row.append(shortcut(key),pin);return row;
+  }));
+  if(!unpinned.length&&recent.length)$("recent-tools").append(el("small","최근 사용 항목은 모두 즐겨찾기에 있습니다.","muted"));
  }
  for(const [key,card] of cards){
-  const item=el("label"),box=el("input");box.type="checkbox";box.checked=favorites.has(key);
+  const item=el("label"),box=el("input");box.type="checkbox";box.checked=favorites.has(key);checks.set(key,box);
   item.append(box,document.createTextNode(label(key)));options.append(item);
   box.onchange=()=>{
    if(!valid())return;
@@ -1499,7 +1509,16 @@ async function renderOrganizationModules(org){
  });
  grid.replaceChildren(...orderedModuleKeys(cards.keys(),map.get("members")?.settings?.moduleDisplayOrder).map(key=>cards.get(key)));
  setupModuleFinder(org,cards);
- if(error||customError)grid.append(el("p","관리항목을 불러오지 못했습니다. 새로고침 후 다시 시도해 주세요.","message"));
+ if(customError){
+  const note=el("p","맞춤 항목 · "+readMessage(customError,navigator.onLine),"message");
+  const retry=act("항목 다시 불러오기","button-ghost",async()=>{
+   if(!retry.isConnected||selectedOrg?.id!==org.id)return;
+   retry.disabled=true;
+   try{await renderOrganizationModules(org);}catch(error){note.textContent=readMessage(error,navigator.onLine);}
+   finally{retry.disabled=false;}
+  });
+  grid.append(note,retry);
+ }
 }
 async function loadOrganizationNotificationPreferences() {
   if (!selectedOrg || !currentUserId) return;
@@ -1947,6 +1966,8 @@ async function visibilitySettings(org){
  panel.append(el("summary","회원에게 공개할 정보"));
  $("module-order-panel").before(panel);
  const valid=()=>panel.isConnected&&selectedOrg?.id===org.id&&canManageOrg(selectedOrg);
+ if(!panel.open)await new Promise(resolve=>panel.addEventListener("toggle",resolve,{once:true}));
+ if(!valid())return;
  const {data,error}=await supabase.from("momo_visibility").select("*").eq("organization_id",org.id).maybeSingle();
  if(!valid())return;
  if(error){panel.append(el("p","공개 설정을 불러오지 못했습니다."));return;}
@@ -2362,32 +2383,35 @@ let activeModule = null;
 let activeAttendanceEvent = null;
 let managerPermissionState = { organizationId: null, loaded: false, configured: false, grants: new Map() };
 async function loadManagerPermissionState(org) {
-  managerPermissionState = { organizationId: org.id, loaded: false, configured: false, grants: new Map() };
+  const state = managerPermissionState = { organizationId: org.id, loaded: false, configured: false, grants: new Map() };
   if (org.role !== "manager") {
-    managerPermissionState.loaded = true;
+    state.loaded = true;
     return;
   }
   try {
     const profile = await supabase.from("organization_member_permission_profiles")
       .select("membership_id").eq("organization_id", org.id).eq("user_id", currentUserId).maybeSingle();
+    if(state!==managerPermissionState)return;
     if (profile.error) throw profile.error;
     if (!profile.data) {
-      managerPermissionState.loaded = true;
+      state.loaded = true;
       return;
     }
     const grants = await supabase.from("organization_member_module_permissions")
       .select("module_key,can_create,can_update,can_delete").eq("membership_id", profile.data.membership_id);
+    if(state!==managerPermissionState)return;
     if (grants.error) throw grants.error;
-    managerPermissionState.configured = true;
-    managerPermissionState.grants = new Map((grants.data || []).map(item => [item.module_key, {
+    state.configured = true;
+    state.grants = new Map((grants.data || []).map(item => [item.module_key, {
       create: item.can_create === true, update: item.can_update === true, delete: item.can_delete === true
     }]));
-    managerPermissionState.loaded = true;
+    state.loaded = true;
   } catch (error) {
+    if(state!==managerPermissionState)return;
     // Fail closed when the permission profile cannot be verified.
-    managerPermissionState.configured = true;
-    managerPermissionState.loaded = true;
-    managerPermissionState.grants = new Map();
+    state.configured = true;
+    state.loaded = true;
+    state.grants = new Map();
     toast("운영진 권한을 확인하지 못해 쓰기 기능을 잠갔습니다.");
     console.warn("운영진 모듈 권한 조회 실패:", error.message);
   }
@@ -2401,7 +2425,8 @@ const canOperate = (moduleKey, action) => {
   if (!grant) return false;
   return action ? grant[action] === true : Object.values(grant).some(Boolean);
 };
-const money = v => new Intl.NumberFormat("ko-KR").format(Number(v||0))+"원";
+const wonFormatter=new Intl.NumberFormat("ko-KR");
+const money = v => wonFormatter.format(Number(v||0))+"원";
 function el(tag,text,cls){const x=document.createElement(tag);if(text!==undefined&&text!==null)x.textContent=String(text);if(cls)x.className=cls;return x;}
 function makeField(label,id,type,value,placeholder){const w=el("label",label);const x=el("input");x.id=id;x.type=type||"text";x.value=value??"";x.placeholder=placeholder||"";if(type==="number")x.min="0";w.append(x);return w;}
 function makeSelect(label,id,opts,value){const w=el("label",label),s=el("select");s.id=id;opts.forEach(a=>{const o=el("option",a[1]);o.value=a[0];s.append(o);});s.value=value||opts[0][0];w.append(s);return w;}
@@ -2465,7 +2490,13 @@ async function readTextFile(file){
  return await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result||""));reader.onerror=()=>reject(new Error("CSV 파일을 읽지 못했습니다."));reader.readAsText(file,"UTF-8");});
 }
 function csvHeaderIndex(headers,names){return headers.findIndex(h=>names.includes(String(h||"").trim().toLowerCase()));}
-async function peopleList(){const r=await supabase.from("momo_directory").select("id,full_name,linked_user_id,phone,member_grade,graduation_cohort,payment_plan,notes,is_active").eq("organization_id",selectedOrg.id).eq("is_active",true).order("graduation_cohort",{ascending:true,nullsFirst:false}).order("full_name");if(r.error)throw r.error;return r.data||[];}
+function peopleList(){
+ const org=selectedOrg.id;
+ return loadPagedRows(()=>supabase.from("momo_directory")
+  .select("id,full_name,linked_user_id,phone,member_grade,graduation_cohort,payment_plan,notes,is_active")
+  .eq("organization_id",org).eq("is_active",true)
+  .order("graduation_cohort",{ascending:true,nullsFirst:false}).order("full_name").order("id"));
+}
 
 const tournamentFormatNames={singles:"개인전",doubles:"복식",team:"단체전",knockout:"토너먼트",round_robin:"풀리그"};
 function localToday(){
@@ -2709,11 +2740,20 @@ async function renderOfferings(){
 }
 async function openModule(key){
  if(educationModules[key])return openEducationCard(key);
+ if($("module-dialog").open)return;
  $("module-dialog").classList.toggle("member-management-dialog",key==="members");
  activeModule=key;$("module-title").textContent=memberTerms(moduleInfo[key]?.[1]||"모임 관리");$("module-content").replaceChildren();moduleMsg("");if(!openModuleDialog($("module-dialog")))return;
+ return loadOpenModule(key,selectedOrg,currentUserId);
+}
+async function loadOpenModule(key,org,viewer){
+ const current=()=>selectedOrg?.id===org?.id&&viewer===currentUserId&&activeModule===key&&$("module-dialog").open;
+ if(!current())return;
+ moduleMsg("");
+ $("module-content").replaceChildren(el("p","불러오는 중…","muted"));
  try{
-  const org=selectedOrg;
   if(org)await refreshNicknameDirectory(org,true);
+  if(!current())return;
+  $("module-content").replaceChildren();
   if(selectedOrg?.id!==org?.id||activeModule!==key||!$("module-dialog").open)return;
   if(key==="members")await renderPeople();
   else if(key==="dues")await renderDues();
@@ -2744,7 +2784,11 @@ async function openModule(key){
   else if(key==="riding")await renderActivityLogs(undefined,"bicycle");
   else if(key==="offerings")await renderOfferings();
   else $("module-content").append(el("p","준비 중인 기능입니다.","muted"));
- }catch(e){moduleMsg("불러오지 못했습니다: "+(e.message||"오류"));}
+ }catch(e){
+  if(!current())return;
+  moduleMsg(readMessage(e,navigator.onLine));
+  $("module-content").replaceChildren(act("다시 불러오기","button-primary",()=>loadOpenModule(key,org,viewer)));
+ }
 }
 $("module-close").addEventListener("click",()=>closeModuleDialog($("module-dialog")));
 
@@ -3074,11 +3118,12 @@ async function renderDues(){
   pendingChanges=new Map();
   status.textContent=year+"년 회비 현황을 불러오는 중…";
   host.replaceChildren();
-  const result=await supabase.from("organization_dues")
+  const result=await loadPagedRows(()=>supabase.from("organization_dues")
    .select("person_id,payment_plan,annual_paid,monthly_paid")
-   .eq("organization_id",organizationId).eq("dues_year",year);
+   .eq("organization_id",organizationId).eq("dues_year",year).order("person_id"))
+   .then(data=>({data}),error=>({error}));
   if(request!==requestNumber||selectedOrg?.id!==organizationId)return;
-  if(result.error){status.textContent="회비 현황을 불러오지 못했습니다.";moduleMsg(result.error.message);return;}
+  if(result.error){status.textContent=readMessage(result.error,navigator.onLine);host.append(act("다시 불러오기","button-primary",load));return;}
   displayedYear=year;
   const stored=new Map((result.data||[]).map(row=>[row.person_id,row]));
   const members=people.map(person=>({
@@ -3228,57 +3273,17 @@ async function renderDues(){
 function escapeReportText(value){
  return String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 }
-function calculateFinanceBalance(opening,transactions,today){
- const startingAmount=Number(opening?.amount??0);
- return transactions.reduce((balance,transaction)=>{
-  if(transaction.transaction_date>today || (opening && transaction.transaction_date<=opening.effective_date))return balance;
-  const amount=Number(transaction.amount);
-  return transaction.transaction_type==="income"?balance+amount:balance-amount;
- },startingAmount);
+
+
+function loadFinanceTransactions(organizationId){
+ return loadPagedRows(()=>supabase.from("finance_transactions")
+  .select("id,transaction_date,transaction_type,category,amount,description,receipt_path")
+  .eq("organization_id",organizationId).order("transaction_date",{ascending:false}).order("id"));
 }
 
-async function loadFinanceTransactions(organizationId){
- const items=[];
- const pageSize=500;
- for(let from=0;;from+=pageSize){
-  const result=await supabase.from("finance_transactions")
-   .select("id,transaction_date,transaction_type,category,amount,description,receipt_path")
-   .eq("organization_id",organizationId)
-   .order("transaction_date",{ascending:false}).order("id")
-   .range(from,from+pageSize-1);
-  if(result.error)throw result.error;
-  items.push(...result.data);
-  if(result.data.length<pageSize)return items;
- }
-}
 
-function duesSnapshot(people,records,month){
- const plans=new Map(records.map(r=>[r.person_id,r]));
- let annual=0,annualPaid=0,monthly=0,monthlyPaid=0;
- for(const person of people){
-  const record=plans.get(person.id);
-  const plan=record?.payment_plan||person.payment_plan||"annual";
-  if(plan==="annual"){annual++;if(record?.annual_paid)annualPaid++;}
-  if(plan==="monthly"){monthly++;if(record?.monthly_paid?.[String(Number(month))])monthlyPaid++;}
- }
- return {annual,annualPaid,monthly,monthlyPaid};
-}
-function sumWon(rows,field="amount"){
- return rows.reduce((sum,row)=>{
-  const n=Number(row[field]);
-  if(row[field]==null||!Number.isSafeInteger(n)||n<0||!Number.isSafeInteger(sum+n))throw Error("금액 확인 필요");
-  return sum+n;
- },0);
-}
-function eventSnapshot(events,shares){
- const groups=new Map(events.map(e=>[e.id,[]]));
- for(const share of shares)groups.get(share.expense_id)?.push(share);
- return events.map(e=>{
-  const rows=groups.get(e.id),cost=sumWon([e],"total_amount");
-  const complete=rows.length>0&&sumWon(rows)===cost;
-  return {...e,cost,paid:complete?sumWon(rows.filter(r=>r.paid)):null};
- });
-}
+
+
 function financeReference(org,openEntry){
  const viewer=currentUserId,panel=el("details",null,"finance-secondary"),body=el("div");
  const valid=()=>panel.open&&panel.isConnected&&selectedOrg?.id===org.id&&currentUserId===viewer&&activeModule==="finance"&&canManageOrg(selectedOrg);
@@ -3757,47 +3762,9 @@ function attendanceExcelUpload(label,onFile){
  return [input,button];
 }
 
-async function loadPagedRows(makeQuery){
- const rows=[];
- const size=500;
- for(let offset=0;;offset+=size){
-  const response=await makeQuery().range(offset,offset+size-1);
-  if(response.error)throw response.error;
-  rows.push(...response.data);
-  if(response.data.length<size)return rows;
- }
-}
 
-function summarizeAttendancePeriod(people,events,records,topCount=10,bottomCount=5){
- const memberTotals=new Map();
- const eventTotals=new Map();
- for(const record of records){
-  const member=memberTotals.get(record.person_id)||{count:0,present:0};
-  const event=eventTotals.get(record.event_id)||{count:0,present:0};
-  member.count++;
-  event.count++;
-  if(record.is_present){member.present++;event.present++;}
-  memberTotals.set(record.person_id,member);
-  eventTotals.set(record.event_id,event);
- }
- const members=people.flatMap(person=>{
-  const total=memberTotals.get(person.id);
-  return total?[{name:rosterName(person),...total}]:[];
- });
- function rank(direction,limit){
-  const sorted=[...members].sort((a,b)=>direction*(a.present*b.count-b.present*a.count)||a.name.localeCompare(b.name,"ko"));
-  let position=0;
-  return sorted.slice(0,limit).map((entry,index)=>{
-   const last=sorted[index-1];
-   if(!last||entry.present*last.count!==last.present*entry.count)position=index+1;
-   return {...entry,position,rate:Math.round(entry.present/entry.count*100)};
-  });
- }
- return {
-  top:rank(-1,topCount),bottom:rank(1,bottomCount),
-  events:events.map(event=>({...event,...(eventTotals.get(event.id)||{count:0,present:0})}))
- };
-}
+
+
 
 function groupAttendanceTeams(records,people,teamFor){
  const members=new Map(people.map(person=>[person.id,person]));
@@ -3977,7 +3944,7 @@ async function renderAttendance(){
    result.push(...await loadPagedRows(()=>supabase.from("attendance_records").select("event_id,person_id,is_present")
     .eq("organization_id",organizationId).in("event_id",ids).order("event_id").order("person_id")));
   }
-  const report=summarizeAttendancePeriod(people,selected,result,topCount,bottomCount);
+  const report=summarizeAttendancePeriod(people,selected,result,topCount,bottomCount,rosterName);
   if(includeTeams&&allPeople.some(person=>teamFor(person))){
    report.teamsByEvent=groupAttendanceTeams(result,allPeople,teamFor);
   }
