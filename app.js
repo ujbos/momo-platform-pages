@@ -1925,8 +1925,68 @@ function setupModuleOrder(host,customModules,storedOrder){
  paint();
 }
 
+async function visibilityRpc(name,org){
+ const {data,error}=await supabase.rpc(name,{org});
+ if(error||!data)throw new Error("공개 범위를 확인하지 못했습니다. 다시 시도해 주세요.");
+ return data;
+}
+function summaryForMembers(t,key,period="month"){
+ if(key==="dues"){
+  const d=t.dues;
+  if(!d)return "전체 회비 납부율은 비공개입니다.";
+  return t.day+" 기준 · 연납 완납 "+d.paid+"/"+d.annual+"명"+(d.annual?" ("+Math.round(d.paid*100/d.annual)+"%)":"")+" · 이번 달 월납 확인 "+d.checked+"/"+d.monthly+"명";
+ }
+ const f=t.finance;
+ if(!f)return "재정 집계는 비공개입니다.";
+ const line=t.day+" 기준 잔액 "+money(f.balance);
+ return period==="balance"?line:line+"\n"+(period==="year"?"올해":"이번 달")+" 수입 "+money(f[period+"_income"])+" · 지출 "+money(f[period+"_expense"]);
+}
+async function visibilitySettings(org){
+ const panel=el("details",null,"custom-record-card");
+ panel.id="momo-visibility";
+ panel.append(el("summary","회원에게 공개할 정보"));
+ $("module-order-panel").before(panel);
+ const valid=()=>panel.isConnected&&selectedOrg?.id===org.id&&canManageOrg(selectedOrg);
+ const {data,error}=await supabase.from("momo_visibility").select("*").eq("organization_id",org.id).maybeSingle();
+ if(!valid())return;
+ if(error){panel.append(el("p","공개 설정을 불러오지 못했습니다."));return;}
+ panel.append(el("p","체크한 항목은 이 모임의 모든 활동 회원이 볼 수 있습니다. 본인 정보와 업무 권한에 따른 조회는 유지됩니다. 회원 메모는 소유자와 관리자만 봅니다.","muted"));
+ const inputs={};
+ for(const [key,title] of Object.entries({share_phone:"회원 전화번호",share_rates:"전체 회비 납부율",share_dues:"회원별 회비 납부 현황",share_totals:"재정 잔액과 월·연간 합계",share_finance:"거래별 금액과 상세 내용",share_receipts:"증빙파일 원본"})){
+  const label=el("label"),box=el("input");box.type="checkbox";box.checked=data?.[key]??["share_rates","share_totals"].includes(key);
+  label.style.cssText="display:flex;align-items:center;gap:10px;min-height:46px";
+  box.style.cssText="width:22px;height:22px;flex:none";label.append(box,el("span",title));panel.append(label);inputs[key]=box;
+ }
+ const sync=()=>{
+  if(!inputs.share_finance.checked)inputs.share_receipts.checked=false;
+  inputs.share_receipts.disabled=!inputs.share_finance.checked;
+  for(const [detail,total] of [["share_finance","share_totals"],["share_dues","share_rates"]]){
+   if(inputs[detail].checked)inputs[total].checked=true;
+   inputs[total].disabled=inputs[detail].checked;
+  }
+ };
+ inputs.share_finance.onchange=inputs.share_dues.onchange=sync;sync();
+ const msg=el("p",null,"muted");msg.setAttribute("role","status");
+ const save=act("공개 범위 저장","button-primary",async()=>{
+  if(!valid()||save.disabled)return;
+  const row={organization_id:org.id};
+  for(const [key,box] of Object.entries(inputs))row[key]=box.checked;
+  const names=Object.values(inputs).filter(b=>b.checked).map(b=>b.parentElement.textContent);
+  if(!confirm(org.name+" 활동 회원에게 공개할 항목을 확인하세요.\n"+(names.join("\n")||"공개 항목 없음")+"\n이미 내려받은 자료와 발급된 링크에는 즉시 반영되지 않을 수 있습니다."))return;
+  save.disabled=true;msg.textContent="저장 중…";
+  try{
+   const result=await supabase.from("momo_visibility").upsert(row,{onConflict:"organization_id"}).select("organization_id").single();
+   if(result.error)throw result.error;
+   if(valid())msg.textContent="저장했습니다. 다음 조회부터 반영됩니다.";
+  }catch{msg.textContent="저장하지 못했습니다. 권한과 연결을 확인하세요.";}
+  finally{save.disabled=false;}
+ });
+ panel.append(el("p","증빙은 거래 상세를 공개할 때 선택할 수 있습니다. 전화번호와 증빙에 개인정보가 있는지 확인하세요.","muted"),save,msg);
+}
+
 async function loadModuleSettings(){
  const org=selectedOrg;
+ $("momo-visibility")?.remove();
  $("planned-modules")?.remove();
  const host=$("builtin-module-settings");
  host.replaceChildren();
@@ -1937,6 +1997,7 @@ async function loadModuleSettings(){
  const {data,error}=await supabase.from("organization_modules").select("module_key,enabled,settings").eq("organization_id",selectedOrg.id).order("module_key");
  if(error)throw error;const map=new Map((data||[]).map(x=>[x.module_key,x]));
  if(selectedOrg?.id!==org.id)return;
+ if(canManageOrg(org))visibilitySettings(org).catch(()=>message("module-settings-message","공개 설정을 불러오지 못했습니다."));
  if(org.id==="a3d1fbfc-b556-4292-9544-330e6d5b70ad" && canManageOrg(org)){
   const planned=el("details",null,"module-card");
   planned.id="planned-modules";
@@ -2154,6 +2215,7 @@ $("module-settings-dialog").addEventListener("submit",async e=>{
  try{
   const id=$("custom-module-id").value,title=$("custom-module-title").value.trim();if(!title)throw new Error("관리항목 이름을 입력해 주세요.");
   const payload={organization_id:selectedOrg.id,title,description:$("custom-module-description").value.trim(),icon:$("custom-module-icon").value,updated_at:new Date().toISOString()};
+  if(id)delete payload.organization_id;
   const q=id?await supabase.from("organization_custom_modules").update(payload).eq("organization_id",selectedOrg.id).eq("id",id):
    await supabase.from("organization_custom_modules").insert({...payload,module_key:"custom_"+(template?.id||"")+crypto.randomUUID().replace(/-/g,"").slice(template?8:0),created_by:currentUserId});
   if(q.error)throw q.error;resetCustomModuleForm();await loadModuleSettings();await renderOrganizationModules(selectedOrg);
@@ -2202,15 +2264,15 @@ async function renderCustomRecords(){
   const card=el("article",null,"custom-record-card");
   entries.push([card,[record.title,record.content,record.record_date].join(" ")]);
   card.append(el("strong",record.title),el("small",record.record_date||"날짜 미지정"),el("p",record.content||""));
-  if(canOperate("custom","update")){
+  if(canOperate("custom","update")||canOperate("custom","delete")){
    const actions=el("div",null,"custom-record-actions");
-   actions.append(act("수정","button-ghost",()=>{
+   if(canOperate("custom","update"))   actions.append(act("수정","button-ghost",()=>{
     $("custom-record-id").value=record.id;$("custom-record-title").value=record.title;
     $("custom-record-date").value=record.record_date||"";fillRecordFields(record);
     $("custom-record-save").textContent="변경사항 저장";$("custom-record-cancel").classList.remove("hidden");
     $("custom-record-title").focus();
    }));
-   actions.append(act("보관","button-danger",async()=>{
+   if(canOperate("custom","delete"))   actions.append(act("보관","button-danger",async()=>{
     if(!confirm("이 내용을 보관 처리할까요?"))return;
     const q=await supabase.from("organization_custom_records").update({is_archived:true,updated_by:currentUserId,updated_at:new Date().toISOString()})
      .eq("organization_id",selectedOrg.id).eq("module_id",activeCustomModule.id).eq("id",record.id);
@@ -2285,6 +2347,7 @@ $("custom-record-form").addEventListener("submit",async e=>{
   const payload={organization_id:selectedOrg.id,module_id:activeCustomModule.id,title,
    content:packRecord(templateOf(activeCustomModule.module_key),recordControls().map(n=>n.value),$("custom-record-content").value.trim()),record_date:$("custom-record-date").value||null,
    updated_by:currentUserId,updated_at:new Date().toISOString()};
+  if(id){delete payload.organization_id;delete payload.module_id;}
   const q=id
    ?await supabase.from("organization_custom_records").update(payload).eq("organization_id",selectedOrg.id).eq("module_id",activeCustomModule.id).eq("id",id)
    :await supabase.from("organization_custom_records").insert({...payload,created_by:currentUserId});
@@ -2402,7 +2465,7 @@ async function readTextFile(file){
  return await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result||""));reader.onerror=()=>reject(new Error("CSV 파일을 읽지 못했습니다."));reader.readAsText(file,"UTF-8");});
 }
 function csvHeaderIndex(headers,names){return headers.findIndex(h=>names.includes(String(h||"").trim().toLowerCase()));}
-async function peopleList(){const r=await supabase.from("organization_people").select("id,full_name,linked_user_id,phone,member_grade,graduation_cohort,payment_plan,notes,is_active").eq("organization_id",selectedOrg.id).eq("is_active",true).order("graduation_cohort",{ascending:true,nullsFirst:false}).order("full_name");if(r.error)throw r.error;return r.data||[];}
+async function peopleList(){const r=await supabase.from("momo_directory").select("id,full_name,linked_user_id,phone,member_grade,graduation_cohort,payment_plan,notes,is_active").eq("organization_id",selectedOrg.id).eq("is_active",true).order("graduation_cohort",{ascending:true,nullsFirst:false}).order("full_name");if(r.error)throw r.error;return r.data||[];}
 
 const tournamentFormatNames={singles:"개인전",doubles:"복식",team:"단체전",knockout:"토너먼트",round_robin:"풀리그"};
 function localToday(){
@@ -2843,7 +2906,7 @@ async function renderPeople(editId){
      ?await readExcelRows(file)
      :{rows:parseCsv((await readTextFile(file)).replace(/^\uFEFF/,"")),firstRow:1};
     if(rows.length<2)throw new Error("제목 행 아래에 회원 정보가 있는 파일을 선택해 주세요.");
-    const allPeople=await supabase.from("organization_people").select("full_name,phone").eq("organization_id",organizationId);
+    const allPeople=await supabase.from("momo_directory").select("full_name,phone").eq("organization_id",organizationId);
     if(allPeople.error)throw allPeople.error;
     if(selectedOrg?.id!==organizationId||!root.contains(preview))return;
     const {valid,errors}=prepareMemberImport(rows,allPeople,organizationId,firstRow);
@@ -2976,7 +3039,16 @@ async function renderDues(){
  const root=$("module-content");
  root.replaceChildren();
  const organizationId=selectedOrg.id;
- const people=await peopleList();
+ const [directory,access]=await Promise.all([peopleList(),visibilityRpc("momo_scope",organizationId)]);
+ if(selectedOrg?.id!==organizationId||activeModule!=="dues")return;
+ const people=access.dues?directory:directory.filter(p=>p.linked_user_id===currentUserId);
+ if(!access.dues){
+  const snapshot=await visibilityRpc("momo_totals",organizationId);
+  if(selectedOrg?.id!==organizationId||activeModule!=="dues")return;
+  root.append(el("p",summaryForMembers(snapshot,"dues"),"attendance-summary"));
+  if(people.length!==1){root.append(el("p","내 회비를 보려면 관리자에게 회원 계정 연결을 확인해 주세요."));return;}
+  root.append(el("strong","내 회비 납부 내역"));
+ }
  const canSave=canManageOrg(selectedOrg);
  const yearField=makeField("납부 연도","dues-year","number",new Date().getFullYear());
  const yearInput=yearField.querySelector("input");
@@ -3010,6 +3082,7 @@ async function renderDues(){
   displayedYear=year;
   const stored=new Map((result.data||[]).map(row=>[row.person_id,row]));
   const members=people.map(person=>({
+   
    person,
    dues:stored.get(person.id)||{payment_plan:person.payment_plan||"annual",annual_paid:false,monthly_paid:{}},
    controls:[]
@@ -3133,6 +3206,11 @@ async function renderDues(){
   const refreshTotals=()=>{totals.textContent=annualDuesStats(members)+(pendingChanges.size?" · 저장 전":"");};
   panel.addEventListener("change",refreshTotals);
   refreshTotals();
+  if(!access.dues){
+   const m=members[0];
+   host.append(el("p",year+"년 · "+(m.dues.payment_plan==="monthly"?"월납 확인 월 "+(Array.from({length:12},(_,i)=>i+1).filter(i=>m.dues.monthly_paid?.[i]).map(i=>i+"월").join(", ")||"없음"):m.dues.payment_plan==="annual"?(m.dues.annual_paid?"연납 완납":"연납 확인 전"):"회비 제외")));
+   status.textContent="";return;
+  }
   host.append(totals,navigation,actions,duesSearch.box,panel);
   status.textContent=year+"년 회비 현황";
  }
@@ -3301,6 +3379,16 @@ async function renderFinance(selectedPeriod={}){
  const organization=selectedOrg;
  const today=localToday();
  root.replaceChildren();
+ const access=await visibilityRpc("momo_scope",organization.id);
+ if(selectedOrg?.id!==organization.id||activeModule!=="finance")return;
+ if(!access.finance){
+  const snapshot=await visibilityRpc("momo_totals",organization.id);
+  if(selectedOrg?.id!==organization.id||activeModule!=="finance")return;
+  const info=el("section",null,"finance-current-balance");
+  info.style.whiteSpace="pre-line";
+  info.textContent=summaryForMembers(snapshot,"finance")+(snapshot.finance?"\n올해 수입 "+money(snapshot.finance.year_income)+" · 지출 "+money(snapshot.finance.year_expense):"");
+  root.append(info,el("p","거래 상세와 증빙은 공개되지 않습니다.","muted"));return;
+ }
  const [items,openingResult]=await Promise.all([
   loadFinanceTransactions(organization.id),
   supabase.from("finance_opening_balances").select("effective_date,amount")
@@ -3483,8 +3571,8 @@ async function renderFinance(selectedPeriod={}){
   dialog.addEventListener("close",()=>dialog.remove());
   root.append(dialog);
   if(!openModuleDialog(dialog)){dialog.remove();return;}
-  if(!transaction.receipt_path){
-   status.textContent="등록된 증빙서류가 없습니다.";
+  if(!access.receipts||!transaction.receipt_path){
+   status.textContent=access.receipts?"등록된 증빙서류가 없습니다.":"증빙파일은 비공개입니다.";
    return;
   }
   status.textContent="증빙서류를 불러오는 중…";
@@ -4533,6 +4621,7 @@ async function assistantReport(spec,org,viewer,current){
    if(r.error)throw Error();
    return reply(year+"년 내 회비\n"+duesPersonal(person,r.data,month));
   }
+  if(!canManageOrg(org))return reply(summaryForMembers(await visibilityRpc("momo_totals",org.id),"dues"));
   const [people,rows]=await Promise.all([
    page(()=>scope("organization_people","id,payment_plan").eq("is_active",true).order("id")),
    page(()=>scope("organization_dues","person_id,payment_plan,annual_paid,monthly_paid").eq("dues_year",year).order("person_id"))
@@ -4560,6 +4649,7 @@ async function assistantReport(spec,org,viewer,current){
   return reply(start+" ~ "+end+"\n"+attendanceText(rows,events.length,!!person));
  }
  if(key==="finance"){
+  if(!(await visibilityRpc("momo_scope",org.id)).finance)return reply(summaryForMembers(await visibilityRpc("momo_totals",org.id),"finance",id.split(".")[1]));
   const opening=await scope("finance_opening_balances","effective_date,amount").lte("effective_date",today).order("effective_date",{ascending:false}).order("created_at",{ascending:false}).order("id",{ascending:false}).limit(1).maybeSingle();
   if(opening.error)throw Error();
   const base=opening.data;
