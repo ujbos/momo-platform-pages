@@ -716,7 +716,7 @@ $("members-permissions-btn").addEventListener("click", async () => {
     $("membership-invite-role").append(option);
   });
   message("membership-invite-message", "");
-  $("membership-dialog").showModal();
+  openModuleDialog($("membership-dialog"));
   await Promise.all([loadMembershipManagement(),loadInviteLinks()]);
 });
 $("membership-link-form").addEventListener("submit", async (e) => {
@@ -775,7 +775,7 @@ $("membership-invite-form").addEventListener("submit", async (e) => {
     setBusy(button, false);
   }
 });
-$("membership-close").addEventListener("click", () => $("membership-dialog").close());
+$("membership-close").addEventListener("click", () => closeModuleDialog($("membership-dialog")));
 
 function setAuthMode(mode) {
   authMode = mode;
@@ -1649,9 +1649,9 @@ $("org-settings-btn").addEventListener("click", () => {
   setSettingsPhotoPreview(selectedOrg.logo_url);
   $("settings-photo-delete").classList.toggle("hidden", !selectedOrg.logo_url);
   message("settings-message", "");
-  $("settings-dialog").showModal();
+  openModuleDialog($("settings-dialog"));
 });
-$("settings-close").addEventListener("click", () => $("settings-dialog").close());
+$("settings-close").addEventListener("click", () => closeModuleDialog($("settings-dialog")));
 $("settings-dialog").addEventListener("close",()=>{if(!$("settings-dialog").open)setSettingsPhotoPreview(null);});
 $("settings-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -1697,7 +1697,7 @@ $("settings-form").addEventListener("submit", async (e) => {
     setOrgLogo($("workspace-logo"), selectedOrg);
     setOrganizationPhoto(selectedOrg);
     renderOrganizations();
-    $("settings-dialog").close();
+    closeModuleDialog($("settings-dialog"));
     toast("단체 정보가 저장되었습니다.");
   } catch (err) {
     message("settings-message", err.message || "저장 중 오류가 발생했습니다.");
@@ -1893,10 +1893,10 @@ function resetCustomModuleForm(){
 }
 $("module-settings-btn").addEventListener("click",async()=>{
  if(!selectedOrg||!canConfigureModules(selectedOrg))return;message("module-settings-message","");
- resetCustomModuleForm();$("module-settings-dialog").showModal();
+ resetCustomModuleForm();openModuleDialog($("module-settings-dialog"));
  try{await loadModuleSettings();}catch(e){message("module-settings-message","관리항목을 불러오지 못했습니다: "+e.message);}
 });
-$("module-settings-close").addEventListener("click",()=>$("module-settings-dialog").close());
+$("module-settings-close").addEventListener("click",()=>closeModuleDialog($("module-settings-dialog")));
 $("module-settings-dialog").addEventListener("close",()=>{if(selectedOrg)renderOrganizationModules(selectedOrg).catch(e=>console.warn(e));});
 $("module-settings-dialog").addEventListener("submit",async e=>{
  if(e.target.id!=="custom-module-form")return;e.preventDefault();if(!selectedOrg||!canConfigureModules(selectedOrg))return;
@@ -3867,10 +3867,10 @@ $("new-org-btn").addEventListener("click",()=>{
  organizationModuleChoices.clear();
  $("org-form").reset();message("org-message","");
  const first=document.querySelector('input[name="organization-type"][value="sports"]');if(first)first.checked=true;
- renderOrganizationModuleChoices("sports");$("org-dialog").showModal();
+ renderOrganizationModuleChoices("sports");openModuleDialog($("org-dialog"));
 });
 $("org-type-grid").addEventListener("change",e=>{if(e.target.name==="organization-type")renderOrganizationModuleChoices(e.target.value);});
-$("close-dialog").addEventListener("click",()=>$("org-dialog").close());
+$("close-dialog").addEventListener("click",()=>closeModuleDialog($("org-dialog")));
 $("org-form").addEventListener("submit",async e=>{
  e.preventDefault();const button=$("create-org-submit");
  if(button.disabled)return;
@@ -3883,7 +3883,7 @@ $("org-form").addEventListener("submit",async e=>{
    name:$("org-name").value.trim(),description:$("org-description").value.trim(),region:$("org-region").value.trim(),slug:createOrganizationSlug(),organization_type:selectedOrganizationType(),is_public:$("org-is-public").checked,enabled_modules:enabledModules.filter(k=>!educationModules[k])
   }});
   if(error||data?.error)throw new Error(data?.error||error.message);
-  $("org-dialog").close();
+  closeModuleDialog($("org-dialog"));
   const choices=Object.keys(educationModules).map(module_key=>({organization_id:data.organization.id,module_key,enabled:enabledModules.includes(module_key),settings:{}}));
   let saved=true;
   if(choices.some(x=>x.enabled)||selectedOrganizationType()==="school"){
