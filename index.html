@@ -8,7 +8,7 @@
   <title>모모 | 모두의 모임</title>
   <link rel="preconnect" href="https://esm.sh" crossorigin>
   <link rel="preconnect" href="https://oxnzwlkcurqrralspvss.supabase.co" crossorigin>
-  <link rel="modulepreload" href="./app.js?v=20261216-assist1">
+  <link rel="modulepreload" href="./app.js?v=20261216-assist2">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./momo-icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css?v=20261216-mobile">
@@ -56,7 +56,10 @@
 <style>
 #momo-ai-messages .momo-ai-message span,#custom-record-list .custom-record-card p{white-space:pre-wrap;overflow-wrap:anywhere}
 #template-fields :is(input,select){min-width:0;max-width:100%;min-height:44px;width:100%}
-#momo-ai-shortcuts{max-height:124px;overflow:auto}
+#momo-ai-shortcuts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));max-height:clamp(90px,22dvh,145px);overflow:auto;flex-shrink:0}
+#momo-ai-shortcuts select{grid-column:1/-1;min-width:0;width:100%;font-size:16px;min-height:44px;background:#eef4fb;color:#17243a;border:1px solid #ced9eb;border-radius:9px;padding:6px}
+#momo-ai-shortcuts .momo-ai-shortcut{min-height:42px;font-size:15px}
+#momo-ai-messages{min-height:60px}
 </style>
 </head>
 <body>
@@ -349,16 +352,16 @@
 <dialog id="module-dialog" class="dialog module-dialog"><div class="dialog-head"><div><h2 id="module-title">모듈</h2></div><button type="button" id="module-close" class="close-btn" aria-label="닫기">×</button></div><p id="module-message" class="message" role="status"></p><div id="module-content"></div></dialog>  <section id="momo-ai" class="momo-ai hidden" aria-label="모모 AI 도우미">
     <button id="momo-ai-toggle" class="momo-ai-toggle" type="button" aria-expanded="false" aria-controls="momo-ai-panel">🤖 AI 도우미</button>
     <div id="momo-ai-panel" class="momo-ai-panel hidden">
-      <div class="momo-ai-head"><div><strong>모모 AI 도우미</strong><small>모임 일정과 내 알림을 조회하거나 메뉴를 찾으세요</small></div><button id="momo-ai-close" type="button" aria-label="닫기">×</button></div>
+      <div class="momo-ai-head"><div><strong>모모 AI 도우미</strong><small>모임을 선택하고 회원·출석·회비·재정을 조회하세요</small></div><button id="momo-ai-close" type="button" aria-label="닫기">×</button></div>
       <div id="momo-ai-shortcuts" class="momo-ai-shortcuts" role="group" aria-label="자주 묻는 질문"></div>
       <div id="momo-ai-messages" class="momo-ai-messages" role="log" aria-label="모모 사용 안내" aria-live="polite"></div>
-      <form id="momo-ai-form" class="momo-ai-controls"><input id="momo-ai-input" type="text" placeholder="예: 이번 주 일정 알려줘" maxlength="300" aria-label="도우미 질문"><button id="momo-ai-send" type="submit">질문</button></form>
+      <form id="momo-ai-form" class="momo-ai-controls"><input id="momo-ai-input" type="text" placeholder="예: 이번 달 내 출석 알려줘" maxlength="300" aria-label="도우미 질문"><button id="momo-ai-send" type="submit">질문</button></form>
       <button id="momo-ai-mic" class="momo-ai-mic" type="button" aria-pressed="false"><span aria-hidden="true">🎤</span> 말하기</button>
       <p id="momo-ai-status" class="momo-ai-status" role="status"></p>
     </div>
   </section>
   <div id="toast" class="toast" role="status"></div>
-  <script type="module" src="./app.js?v=20261216-assist1"></script>
+  <script type="module" src="./app.js?v=20261216-assist2"></script>
 <script>document.getElementById("show-password").addEventListener("change",function(){document.getElementById("password").type=this.checked?"text":"password";});document.getElementById("auth-form").addEventListener("submit",function(){document.getElementById("show-password").checked=false;document.getElementById("password").type="password";});</script>
 <dialog id="education-admin-dialog" style="width:min(720px,94vw);max-height:90dvh;overflow:auto"><div style="display:flex;justify-content:space-between;align-items:center"><h2>교육 관리</h2><button id="education-admin-close" class="button button-ghost" type="button">닫기</button></div><p>관리자 전용 · 학생 개인정보를 안전하게 관리해 주세요.</p><div id="education-admin-tabs" style="display:flex;flex-wrap:wrap;gap:6px"></div><div id="education-admin-content"></div></dialog>
 <dialog id="education-family-dialog" style="width:min(720px,94vw);max-height:90dvh;overflow:auto"><div style="display:flex;justify-content:space-between;align-items:center"><h2>학부모·학생·강사 화면</h2><button id="education-family-close" class="button button-ghost" type="button">닫기</button></div><p class="fine-print">승인된 연결만 자녀 또는 본인의 교육 정보를 볼 수 있습니다.</p><div id="education-family-content"></div></dialog>
