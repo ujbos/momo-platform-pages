@@ -10,6 +10,22 @@
   <link rel="icon" href="./momo-icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css?v=20261216-personal">
   <style>[hidden], dialog:not([open]) { display: none !important; } .password-visibility{display:flex!important;align-items:center;gap:10px;min-height:44px;cursor:pointer}.password-visibility input{width:22px!important;height:22px!important;flex:none;margin:0!important}@media(max-width:600px){#auth-form input:not([type=checkbox]),#org-form input:not([type=checkbox]):not([type=radio]),#org-form textarea,#org-form select{font-size:16px;min-height:44px}#auth-form button,#org-form button{min-height:44px}}</style>
+<style>
+#module-grid [hidden],#pin-options[hidden],#hub-reset[hidden],#hub-add[hidden],#recent-wrap[hidden]{display:none!important}
+#pinned:has(>small:only-child){display:none}
+#hub-description{display:inline-flex;align-items:center;gap:8px;min-height:44px;font-size:16px;cursor:pointer}
+#hub-description input{width:21px;height:21px;margin:0;accent-color:#17243a}
+#module-grid{margin-top:4px}
+#module-grid article:focus-visible{outline:3px solid #255caf;outline-offset:2px}
+#module-grid article h3{overflow-wrap:anywhere}
+#hub-description:has(input:not(:checked)) + #module-grid article p{display:none}
+#hub-description:has(input:not(:checked)) + #module-grid article{min-height:60px;padding:10px 8px}
+#hub-description:has(input:not(:checked)) + #module-grid:not(.hub-list){grid-template-columns:repeat(auto-fit,minmax(min(128px,100%),1fr));gap:8px}
+#hub-description:has(input:not(:checked)) + #module-grid:not(.hub-list) article{display:grid;align-content:center;text-align:center;min-height:86px;min-width:0;gap:6px}
+#hub-description:has(input:not(:checked)) + #module-grid article h3{margin:0;font-size:17px;line-height:1.35}
+#hub-description:has(input:not(:checked)) + #module-grid.hub-list .module-icon{grid-row:1}
+#recent-clear{min-height:44px;background:white;border:1px solid #dce3ed;border-radius:12px;padding:8px 12px;color:#243752}
+</style>
 </head>
 <body>
   <div class="app-shell">
@@ -108,15 +124,17 @@
           <div class="hub-title"><strong>즐겨찾기</strong><button type="button" id="pin-edit" aria-expanded="false">즐겨찾기 편집</button></div>
           <div id="pin-options" hidden></div>
           <div id="pinned" class="personal-row"></div>
-          <div id="recent-wrap" hidden><div class="hub-title"><strong>최근 사용</strong><button type="button" id="recent-clear">기록 지우기</button></div><div id="recent-tools" class="personal-row"></div></div>
+
         </section>
         <div id="hub-tools">
-          <input id="hub-query" type="search" autocomplete="off" aria-label="사용 중인 관리항목 검색" placeholder="관리항목 검색">
+          <input id="hub-query" type="search" autocomplete="off" aria-label="사용 중인 관리항목 검색" placeholder="메뉴 검색 (예: 출석, 회비)">
           <select id="hub-category" aria-label="관리항목 분류"></select>
           <button type="button" id="hub-mode" aria-pressed="false">목록 보기</button>
         </div>
         <div class="hub-title"><span id="hub-result" role="status"></span><button type="button" id="hub-reset" hidden>전체 보기</button></div>
+        <label id="hub-description"><input type="checkbox"> 메뉴 설명 보기</label>
         <div id="module-grid" class="module-grid"></div>
+          <div id="recent-wrap" hidden><div class="hub-title"><strong>최근 사용</strong><button type="button" id="recent-clear">기록 지우기</button></div><div id="recent-tools" class="personal-row"></div></div>
       </section>
       <section id="public-org-directory" class="public-org-directory" hidden aria-label="공개 모임 찾기">
         <div class="public-org-heading"><div><h2>모임 찾아보기</h2><p class="muted">공개로 등록된 모임을 검색하고 가입을 신청할 수 있습니다.</p></div></div>
