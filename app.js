@@ -1393,12 +1393,20 @@ function setupModuleFinder(org,cards){
   mode.textContent=list?"카드 보기":"목록 보기";
   mode.setAttribute("aria-pressed",String(list));
  }
- let list=false;
- list=personalStore(currentUserId,org.id).list===true;
+ const viewer=currentUserId,scope="module-layout";
+ const prefs=personalStore(viewer,scope);
+ // Use the previous test-group preference on this browser until a shared view is chosen.
+ const reference="87c9f3bd-9269-4481-a740-5a540adb77b8";
+ let list=typeof prefs.list==="boolean"?prefs.list:personalStore(viewer,reference).list===true;
+ const description=$("hub-description").querySelector("input");
+ description.checked=prefs.descriptions===true;
  layout(list);
+ const rememberLayout=()=>{
+  if(viewer===currentUserId)savePersonal(viewer,scope,{list,descriptions:description.checked});
+ };
+ description.onchange=rememberLayout;
  mode.onclick=()=>{
-  list=!list;layout(list);
-  savePersonal(currentUserId,org.id,{list});
+  list=!list;layout(list);rememberLayout();
  };
  add.hidden=!canManageOrg(org);
  add.onclick=()=>{if(selectedOrg?.id===org.id&&canManageOrg(selectedOrg))$("module-settings-btn").click();};
@@ -1435,27 +1443,6 @@ async function renderOrganizationModules(org){
   card.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();openCustomModule(mod);}});cards.set("custom:"+mod.id,card);
  });
  grid.replaceChildren(...orderedModuleKeys(cards.keys(),map.get("members")?.settings?.moduleDisplayOrder).map(key=>cards.get(key)));
- if(org.id==="a3d1fbfc-b556-4292-9544-330e6d5b70ad" && canManageOrg(org)){
-  const planned=el("details",null,"module-card");
-  planned.style.gridColumn="1 / -1";
-  planned.append(el("summary","개발 중·예정 관리항목"));
-  const pending=["tournament","offerings"].filter(key=>!map.get(key)?.enabled);
-  if(pending.length){
-   planned.append(el("h3","개발 중"));
-   const list=el("ul");
-   for(const key of pending)list.append(el("li",moduleInfo[key][1]+" · 서버 연결 대기"));
-   planned.append(list);
-  }
-  planned.append(el("h3","개발 예정"));
-  const groups=[["회원·활동",["직원관리","가족관리","팀 관리","경기 기록·순위","경조사","봉사활동"]],["예약·운영",["차량관리","차량예약","시설예약","일정예약","거래처 관리","업무관리","물품·재고관리"]],["교육·소통",["게시판","채팅"]],["회계",["후원금 관리","회계 확장"]]];
-  for(const [category,names] of groups){
-   planned.append(el("h3",category));
-   const list=el("ul");
-   for(const name of names)list.append(el("li",name));
-   planned.append(list);
-  }
-  grid.append(planned);
- }
  setupModuleFinder(org,cards);
  if(error||customError)grid.append(el("p","관리항목을 불러오지 못했습니다. 새로고침 후 다시 시도해 주세요.","message"));
 }
@@ -1864,6 +1851,8 @@ function setupModuleOrder(host,customModules,storedOrder){
 }
 
 async function loadModuleSettings(){
+ const org=selectedOrg;
+ $("planned-modules")?.remove();
  const host=$("builtin-module-settings");
  host.replaceChildren();
  $("module-order-list").replaceChildren();
@@ -1872,6 +1861,28 @@ async function loadModuleSettings(){
  const search=$("module-market-search"),count=$("module-market-count");
  const {data,error}=await supabase.from("organization_modules").select("module_key,enabled,settings").eq("organization_id",selectedOrg.id).order("module_key");
  if(error)throw error;const map=new Map((data||[]).map(x=>[x.module_key,x]));
+ if(selectedOrg?.id!==org.id)return;
+ if(org.id==="a3d1fbfc-b556-4292-9544-330e6d5b70ad" && canManageOrg(org)){
+  const planned=el("details",null,"module-card");
+  planned.id="planned-modules";
+  planned.append(el("summary","개발 중·예정 관리항목"));
+  const pending=["tournament","offerings"].filter(key=>!map.get(key)?.enabled);
+  if(pending.length){
+   planned.append(el("h3","개발 중"));
+   const list=el("ul");
+   for(const key of pending)list.append(el("li",moduleInfo[key][1]+" · 서버 연결 대기"));
+   planned.append(list);
+  }
+  planned.append(el("h3","개발 예정"));
+  const groups=[["회원·활동",["직원관리","가족관리","팀 관리","경기 기록·순위","경조사","봉사활동"]],["예약·운영",["차량관리","차량예약","시설예약","일정예약","거래처 관리","업무관리","물품·재고관리"]],["교육·소통",["게시판","채팅"]],["회계",["후원금 관리","회계 확장"]]];
+  for(const [category,names] of groups){
+   planned.append(el("h3",category));
+   const list=el("ul");
+   for(const name of names)list.append(el("li",name));
+   planned.append(list);
+  }
+  $("module-settings-dialog").append(planned);
+ }
  moduleRegistry.forEach(module=>{
   const {key,version,releaseNotes=[]}=module,info=moduleInfo[key];
   const row=map.get(key)||{enabled:key==="members"||!!educationModules[key]&&selectedOrg.organization_type==="school",settings:{}},cfg=row.settings||{};
