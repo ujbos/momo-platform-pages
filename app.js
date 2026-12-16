@@ -2087,7 +2087,7 @@ async function renderCustomModuleSettings(){
  });
  return data||[];
 }
-import {templates,templateOf,packRecord,unpackRecord,actionCatalog,resolveAction,parseAction,scheduleWindow} from "./modules/assistant-actions.mjs?v=1";
+import {templates,templateOf,packRecord,unpackRecord,actionCatalog,resolveAction,parseAction,scheduleWindow,periodBounds,attendanceText,duesPersonal} from "./modules/assistant-actions.mjs?v=2";
 function renderTemplateChoices(modules){
  const host=$("template-options");
  if(!host)return;
@@ -4500,6 +4500,85 @@ function resetAssistantContext(){
  $("momo-ai-input").value="";
  momoAiStatus("");
 }
+async function assistantReport(spec,org,viewer,current){
+ const key=spec.module,id=spec.id;
+ const valid=()=>current()&&workspaceHas(key);
+ const unavailable={text:"현재 모임에서 이 기능을 조회할 수 없습니다."};
+ if(!valid())return unavailable;
+ const scope=(table,columns,options)=>supabase.from(table).select(columns,options).eq("organization_id",org.id);
+ const [membership,enabled]=await Promise.all([
+  scope("organization_memberships","status").eq("user_id",viewer).eq("status","active").maybeSingle(),
+  scope("organization_modules","enabled").eq("module_key",key).eq("enabled",true).maybeSingle()
+ ]);
+ if(membership.error||enabled.error)throw Error();
+ if(!valid()||!membership.data||!enabled.data)return unavailable;
+ const today=koreaDay(),year=Number(today.slice(0,4)),month=Number(today.slice(5,7));
+ const reply=text=>valid()?{text:org.name+" · "+text,module:key}:unavailable;
+ const page=make=>loadPagedRows(()=>{if(!valid())throw Error();return make();});
+ if(id==="members.count"){
+  const result=await scope("organization_people","id",{count:"exact",head:true}).eq("is_active",true);
+  if(result.error||result.count==null)throw Error();
+  return reply("활동 회원 "+result.count+"명\n회원 명단 기준 · 가입 대기 계정은 별도로 관리합니다.");
+ }
+ let person=null;
+ if(id.includes(".mine")){
+  const result=await scope("organization_people","id,payment_plan").eq("is_active",true).eq("linked_user_id",viewer).limit(2);
+  if(result.error)throw Error();
+  if(result.data.length!==1)return {text:result.data.length?"내 계정에 연결된 회원이 여러 명입니다. 관리자에게 연결 확인을 요청하세요.":"내 계정에 연결된 활동 회원 기록이 없습니다. 관리자에게 계정 연결을 요청하세요."};
+  person=result.data[0];
+ }
+ if(key==="dues"){
+  if(person){
+   const r=await scope("organization_dues","payment_plan,annual_paid,monthly_paid").eq("dues_year",year).eq("person_id",person.id).maybeSingle();
+   if(r.error)throw Error();
+   return reply(year+"년 내 회비\n"+duesPersonal(person,r.data,month));
+  }
+  const [people,rows]=await Promise.all([
+   page(()=>scope("organization_people","id,payment_plan").eq("is_active",true).order("id")),
+   page(()=>scope("organization_dues","person_id,payment_plan,annual_paid,monthly_paid").eq("dues_year",year).order("person_id"))
+  ]);
+  const d=duesSnapshot(people,rows,month);
+  return reply(year+"년 회비 현황\n연납 완납 "+d.annualPaid+"/"+d.annual+"명"+(d.annual?" ("+Math.round(100*d.annualPaid/d.annual)+"%)":"")+"\n"+month+"월 월납 확인 "+d.monthlyPaid+"/"+d.monthly+"명");
+ }
+ let [start,end]=periodBounds(id,today);
+ if(key==="attendance"){
+  if(id==="attendance.period"){
+   const r=await scope("organization_attendance_settings","period_start,period_end").maybeSingle();
+   if(r.error)throw Error();
+   start=r.data?.period_start||year+"-01-01";end=r.data?.period_end||year+"-12-31";
+  }
+  const events=await page(()=>scope("attendance_events","id").gte("event_date",start).lte("event_date",end).order("id"));
+  const rows=[];
+  for(let i=0;i<events.length;i+=50){
+   const ids=events.slice(i,i+50).map(e=>e.id);
+   rows.push(...await page(()=>{
+    let query=scope("attendance_records","event_id,is_present").in("event_id",ids);
+    if(person)query=query.eq("person_id",person.id);
+    return query.order("event_id").order("person_id");
+   }));
+  }
+  return reply(start+" ~ "+end+"\n"+attendanceText(rows,events.length,!!person));
+ }
+ if(key==="finance"){
+  const opening=await scope("finance_opening_balances","effective_date,amount").lte("effective_date",today).order("effective_date",{ascending:false}).order("created_at",{ascending:false}).order("id",{ascending:false}).limit(1).maybeSingle();
+  if(opening.error)throw Error();
+  const base=opening.data;
+  const rows=await page(()=>{
+   let q=scope("finance_transactions","transaction_date,transaction_type,amount").lte("transaction_date",today);
+   if(base)q=q.gte("transaction_date",id==="finance.balance"||base.effective_date<start?base.effective_date:start);
+   return q.order("transaction_date").order("id");
+  });
+  const balance=calculateFinanceBalance(base,rows,today);
+  if(!Number.isSafeInteger(balance))throw Error();
+  const line=today+" 기준 잔액 "+money(balance);
+  if(id==="finance.balance")return reply(line+(base?"\n"+base.effective_date+" 기준 잔액과 이후 거래 반영":"\n등록된 거래 기준"));
+  const period=rows.filter(r=>r.transaction_date>=start);
+  const income=sumWon(period.filter(r=>r.transaction_type==="income"));
+  const expense=sumWon(period.filter(r=>r.transaction_type==="expense"));
+  return reply(start+" ~ "+today+" · "+period.length+"건\n수입 "+money(income)+" · 지출 "+money(expense)+"\n순수지 "+money(income-expense)+"\n"+line);
+ }
+ return unavailable;
+}
 async function runAssistantRead(intent,org,viewer){
  const spec=resolveAction(intent);
  const current=()=>!!viewer&&!!org&&selectedOrg?.id===org.id&&currentUserId===viewer&&!$("workspace-view").hidden;
@@ -4510,6 +4589,7 @@ async function runAssistantRead(intent,org,viewer){
   if(error||count==null)throw Error();
   return {text:prefix+"안 읽은 알림 "+count+"건입니다.",action:"inbox"};
  }
+ if(["members","attendance","dues","finance"].includes(spec.module))return withListTimeout(assistantReport(spec,org,viewer,current));
  if(spec.module!=="schedule"||!workspaceHas("schedule"))return {text:"사용할 수 있는 일정 메뉴가 없습니다.",module:"schedule"};
  const now=new Date(),[start,end]=scheduleWindow(spec.id,now);
  let q=supabase.from("organization_schedules").select("title,event_date,event_time,location")
@@ -4552,10 +4632,23 @@ async function momoAiSubmit(question,fromVoice=false){
  const response=[answer.text,hint].filter(Boolean).join(" ");
  momoAiAddMessage(response,"bot",button);
  momoAiStatus("");
- if(fromVoice&&!$("momo-ai-panel").classList.contains("hidden"))momoAiSpeak(response);
+ if(fromVoice&&!$("momo-ai-panel").classList.contains("hidden")){
+  if(["finance","dues"].includes(resolveAction(intent)?.module))momoAiStatus("금액과 회비 정보는 답변 듣기를 눌러 들을 수 있습니다.");
+  else momoAiSpeak(response);
+ }
 }
 const shortcuts=$("momo-ai-shortcuts");
-for(const [label,question] of [...actionCatalog.map(t=>[t.label,t.label]),...helpShortcuts]){
+const quickReport=el("select");
+quickReport.setAttribute("aria-label","모임 현황 조회");
+quickReport.append(new Option("조회 항목 선택",""));
+for(const [name,keys] of [["회원·출석",["members","attendance"]],["회비·재정",["dues","finance"]],["일정·알림",["schedule",undefined]]]){
+ const group=el("optgroup");group.label=name;
+ for(const item of actionCatalog.filter(x=>keys.includes(x.module)))group.append(new Option(item.label,item.label));
+ quickReport.append(group);
+}
+quickReport.onchange=()=>{const label=quickReport.value;quickReport.value="";if(label)momoAiSubmit(label);};
+shortcuts.append(quickReport);
+for(const [label,question] of [["내 출석","올해 내 출석"],["회비 현황","회비 현황"],["오늘 일정","오늘 일정"],["안 읽은 알림","안 읽은 알림"],...helpShortcuts]){
  shortcuts.append(act(label,"momo-ai-shortcut",()=>momoAiSubmit(question)));
 }
 $("momo-ai-toggle").addEventListener("click",()=>setMomoAiPanel($("momo-ai-panel").classList.contains("hidden")));
