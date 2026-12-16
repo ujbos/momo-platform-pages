@@ -135,6 +135,7 @@ function renderOrganizationModuleChoices(type){
 }
 
 function showView(id) {
+  resetAssistantContext();
   for(const view of views){
     const section=$(view);
     section.hidden=view!==id;
@@ -1490,6 +1491,8 @@ async function renderOrganizationModules(org){
  });
  if(!customError)(customRows||[]).forEach(mod=>{
   const card=el("article",null,"module-card module-card-active custom-module-card");
+  card.dataset.moduleKey="custom:"+mod.id;
+  const template=templateOf(mod.module_key);if(template)card.dataset.aliases=[template.name,...template.aliases].join(" ");
   card.append(el("div",mod.icon||"📌","module-icon"),el("h3",mod.title),el("p",mod.description||"사용자 정의 관리항목"));
   card.tabIndex=0;card.setAttribute("role","button");card.addEventListener("click",()=>openCustomModule(mod));
   card.addEventListener("keydown",e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();openCustomModule(mod);}});cards.set("custom:"+mod.id,card);
@@ -1764,6 +1767,7 @@ $("pending-join-alert").addEventListener("click", () => {
 });
 
 async function openOrganization(org,{showSetup=false}={}){
+ resetAssistantContext();
  const setup=$("workspace-getting-started");
  setup.hidden=!canManageOrg(org);
  setup.open=showSetup&&!setup.hidden;
@@ -2038,7 +2042,9 @@ async function loadModuleSettings(){
   host.querySelectorAll(".module-setting-row").forEach(row=>{
    const show=!term||row.dataset.search.includes(term);row.classList.toggle("search-hidden",!show);if(show)visible++;
   });
-  if(count)count.textContent=visible+"개 모듈 표시 · 체크 후 저장하면 이 모임에 적용됩니다.";
+  let forms=0;
+  for(const b of $("template-options").children){b.hidden=!b.dataset.terms.replace(/\s/g,"").includes(term.replace(/\s/g,""));if(!b.hidden)forms++;}
+  if(count)count.textContent=visible+"개 기본 모듈 · "+forms+"개 기록 양식";
  };
  if(search&&!search.dataset.bound){search.addEventListener("input",updateFilter);search.dataset.bound="1";}
  if(search)search.value="";updateFilter();
@@ -2057,29 +2063,80 @@ async function loadModuleSettings(){
  catch{
   $("custom-module-list").replaceChildren(el("p","사용자 정의 관리항목을 불러오지 못했습니다.","muted"));
  }
+ renderTemplateChoices(customModules);
  setupModuleOrder(host,customModules,map.get("members")?.settings?.moduleDisplayOrder);
  $("builtin-module-save").disabled=false;
 }
 async function renderCustomModuleSettings(){
  const host=$("custom-module-list");host.replaceChildren();
- const {data,error}=await supabase.from("organization_custom_modules").select("id,title,description,icon").eq("organization_id",selectedOrg.id).eq("is_active",true).order("sort_order").order("created_at");
+ const {data,error}=await supabase.from("organization_custom_modules").select("id,module_key,title,description,icon").eq("organization_id",selectedOrg.id).eq("is_active",true).order("sort_order").order("created_at");
  if(error)throw error;
  (data||[]).forEach(mod=>{
   const row=el("div",null,"custom-module-setting-row"),info=el("div");
   info.append(el("strong",(mod.icon||"📌")+" "+mod.title),el("small",mod.description||"설명 없음"));
   row.append(info,act("수정","button-ghost",()=>{
+   delete $("custom-module-form").dataset.template;
    $("custom-module-id").value=mod.id;$("custom-module-title").value=mod.title;$("custom-module-description").value=mod.description||"";
    $("custom-module-icon").value=mod.icon||"📌";$("custom-module-save").textContent="변경사항 저장";$("custom-module-cancel").classList.remove("hidden");
   }),act("삭제","button-danger",async()=>{
    if(!confirm("이 관리항목을 목록에서 삭제할까요? 기존 자료는 보관됩니다."))return;
    const q=await supabase.from("organization_custom_modules").update({is_active:false,updated_at:new Date().toISOString()}).eq("organization_id",selectedOrg.id).eq("id",mod.id);
    if(q.error)return message("module-settings-message",q.error.message);
-   await renderCustomModuleSettings();await renderOrganizationModules(selectedOrg);message("module-settings-message","관리항목을 삭제했습니다. 기존 자료는 보관되었습니다.",true);
+   renderTemplateChoices(await renderCustomModuleSettings());await renderOrganizationModules(selectedOrg);message("module-settings-message","관리항목을 삭제했습니다. 기존 자료는 보관되었습니다.",true);
   }));host.append(row);
  });
  return data||[];
 }
+import {templates,templateOf,packRecord,unpackRecord,actionCatalog,resolveAction,parseAction,scheduleWindow} from "./modules/assistant-actions.mjs?v=1";
+function renderTemplateChoices(modules){
+ const host=$("template-options");
+ if(!host)return;
+ host.replaceChildren();
+ for(const t of templates){
+  const exists=modules.some(m=>templateOf(m.module_key)===t||m.title===t.name);
+  const button=act(t.icon+" "+t.name+(exists?" · 사용 중":""),"button-ghost",()=>{
+   if(exists||!selectedOrg||!canConfigureModules(selectedOrg))return;
+   const form=$("custom-module-form");
+   if(($("custom-module-title").value||$("custom-module-description").value)&&!confirm("작성 중인 관리항목을 새 양식으로 바꿀까요?"))return;
+   resetCustomModuleForm();form.dataset.template=t.id;
+   $("custom-module-title").value=t.name;
+   $("custom-module-description").value=t.description;
+   $("custom-module-icon").value=t.icon;
+   $("custom-module-save").textContent="이 모임에 추가";
+   $("custom-module-cancel").classList.remove("hidden");
+   form.scrollIntoView({block:"center"});
+  });
+  button.disabled=exists;button.dataset.terms=[t.name,t.description,...t.aliases].join(" ");
+  button.style.cssText="font-size:15px;min-height:44px;white-space:normal";
+  host.append(button);
+ }
+ $("module-market-search").dispatchEvent(new Event("input"));
+}
+function renderRecordFields(mod){
+ const t=templateOf(mod.module_key);
+ const host=$("template-fields");
+ host.replaceChildren();host.hidden=!t;
+ $("custom-record-title").placeholder=t?.title||"관리할 내용의 제목";
+ $("custom-record-content").placeholder=t?"추가 메모 (선택)":"내용을 입력하세요.";
+ if(!t)return;
+ t.fields.forEach((name,i)=>{
+  const label=el("label",name);
+  const node=el(t.choices&&i===2?"select":"input");
+  if(t.choices&&i===2)for(const choice of t.choices)node.append(new Option(choice,choice));
+  else if(i<t.numbers){node.type="number";node.min=t.numbers===2?"0":"1";node.max="99999";node.required=true;node.inputMode="numeric";}
+  else node.maxLength=300;
+  node.dataset.recordField=String(i);node.style.fontSize="16px";
+  label.append(node);host.append(label);
+ });
+}
+function recordControls(){return Array.from($("template-fields").querySelectorAll("[data-record-field]"));}
+function fillRecordFields(record){
+ const parsed=unpackRecord(templateOf(activeCustomModule.module_key),record.content||"");
+ recordControls().forEach((node,i)=>{node.value=parsed.values[i]??"";});
+ $("custom-record-content").value=parsed.memo;
+}
 function resetCustomModuleForm(){
+ delete $("custom-module-form").dataset.template;
  $("custom-module-form").reset();$("custom-module-id").value="";$("custom-module-save").textContent="관리항목 추가";$("custom-module-cancel").classList.add("hidden");
 }
 $("module-settings-btn").addEventListener("click",async()=>{
@@ -2091,12 +2148,14 @@ $("module-settings-close").addEventListener("click",()=>closeModuleDialog($("mod
 $("module-settings-dialog").addEventListener("close",()=>{if(selectedOrg)renderOrganizationModules(selectedOrg).catch(e=>console.warn(e));});
 $("module-settings-dialog").addEventListener("submit",async e=>{
  if(e.target.id!=="custom-module-form")return;e.preventDefault();if(!selectedOrg||!canConfigureModules(selectedOrg))return;
- const button=$("custom-module-save");setBusy(button,true,"저장 중…");
+ const button=$("custom-module-save");if(button.disabled)return;
+ const template=templates.find(t=>t.id===e.target.dataset.template);
+ setBusy(button,true,"저장 중…");
  try{
   const id=$("custom-module-id").value,title=$("custom-module-title").value.trim();if(!title)throw new Error("관리항목 이름을 입력해 주세요.");
   const payload={organization_id:selectedOrg.id,title,description:$("custom-module-description").value.trim(),icon:$("custom-module-icon").value,updated_at:new Date().toISOString()};
   const q=id?await supabase.from("organization_custom_modules").update(payload).eq("organization_id",selectedOrg.id).eq("id",id):
-   await supabase.from("organization_custom_modules").insert({...payload,module_key:"custom_"+crypto.randomUUID().replace(/-/g,""),created_by:currentUserId});
+   await supabase.from("organization_custom_modules").insert({...payload,module_key:"custom_"+(template?.id||"")+crypto.randomUUID().replace(/-/g,"").slice(template?8:0),created_by:currentUserId});
   if(q.error)throw q.error;resetCustomModuleForm();await loadModuleSettings();await renderOrganizationModules(selectedOrg);
   message("module-settings-message",id?"관리항목을 수정했습니다.":"새 관리항목을 추가했습니다.",true);
  }catch(e){message("module-settings-message",e.message||"저장하지 못했습니다.");}finally{setBusy(button,false);}
@@ -2129,20 +2188,25 @@ function resetCustomRecordForm(){
  $("custom-record-save").textContent="내용 등록";$("custom-record-cancel").classList.add("hidden");
 }
 async function renderCustomRecords(){
+ const org=selectedOrg,mod=activeCustomModule,viewer=currentUserId;
  const host=$("custom-record-list");host.replaceChildren();
  const {data,error}=await supabase.from("organization_custom_records")
   .select("id,title,content,record_date,created_at").eq("organization_id",selectedOrg.id)
   .eq("module_id",activeCustomModule.id).eq("is_archived",false)
   .order("record_date",{ascending:false,nullsFirst:false}).order("created_at",{ascending:false});
  if(error)throw error;
+ if(org?.id!==selectedOrg?.id||mod!==activeCustomModule||viewer!==currentUserId)return;
+ const search=makeListSearch("제목·내용·날짜 검색","건"),entries=[];
+ if(data?.length)host.append(search.box);
  (data||[]).forEach(record=>{
   const card=el("article",null,"custom-record-card");
+  entries.push([card,[record.title,record.content,record.record_date].join(" ")]);
   card.append(el("strong",record.title),el("small",record.record_date||"날짜 미지정"),el("p",record.content||""));
   if(canOperate("custom","update")){
    const actions=el("div",null,"custom-record-actions");
    actions.append(act("수정","button-ghost",()=>{
     $("custom-record-id").value=record.id;$("custom-record-title").value=record.title;
-    $("custom-record-date").value=record.record_date||"";$("custom-record-content").value=record.content||"";
+    $("custom-record-date").value=record.record_date||"";fillRecordFields(record);
     $("custom-record-save").textContent="변경사항 저장";$("custom-record-cancel").classList.remove("hidden");
     $("custom-record-title").focus();
    }));
@@ -2157,6 +2221,7 @@ async function renderCustomRecords(){
   }
   host.append(card);
  });
+ search.set(entries);
  if(!data?.length)host.append(el("p","아직 등록된 내용이 없습니다.","muted"));
 }
 const moduleDialogStack=[];
@@ -2204,7 +2269,7 @@ window.addEventListener("popstate",event=>{
 async function openCustomModule(mod){
  activeCustomModule=mod;$("custom-module-heading").textContent=mod.title;
  $("custom-module-help").textContent=mod.description||"이 모임에서 추가한 사용자 정의 관리항목입니다.";
- resetCustomRecordForm();message("custom-module-message","");
+ renderRecordFields(mod);resetCustomRecordForm();message("custom-module-message","");
  $("custom-record-form").classList.toggle("hidden",!canOperate("custom","create") && !canOperate("custom","update"));
  if(!openModuleDialog($("custom-module-dialog")))return;
  try{await renderCustomRecords();}catch(error){message("custom-module-message","자료를 불러오지 못했습니다: "+error.message);}
@@ -2213,12 +2278,12 @@ $("custom-module-close").addEventListener("click",()=>closeModuleDialog($("custo
 $("custom-record-cancel").addEventListener("click",resetCustomRecordForm);
 $("custom-record-form").addEventListener("submit",async e=>{
  e.preventDefault();if(!selectedOrg||!activeCustomModule||!canOperate("custom",$("custom-record-id").value?"update":"create"))return;
- const button=$("custom-record-save");setBusy(button,true,"저장 중…");
+ const button=$("custom-record-save");if(button.disabled)return;setBusy(button,true,"저장 중…");
  try{
   const id=$("custom-record-id").value,title=$("custom-record-title").value.trim();
   if(!title)throw new Error("제목을 입력해 주세요.");
   const payload={organization_id:selectedOrg.id,module_id:activeCustomModule.id,title,
-   content:$("custom-record-content").value.trim(),record_date:$("custom-record-date").value||null,
+   content:packRecord(templateOf(activeCustomModule.module_key),recordControls().map(n=>n.value),$("custom-record-content").value.trim()),record_date:$("custom-record-date").value||null,
    updated_by:currentUserId,updated_at:new Date().toISOString()};
   const q=id
    ?await supabase.from("organization_custom_records").update(payload).eq("organization_id",selectedOrg.id).eq("module_id",activeCustomModule.id).eq("id",id)
@@ -4393,9 +4458,14 @@ function momoAiModuleCards(){
 function momoAiAction(answer){
  const workspace=!$("workspace-view").classList.contains("hidden");
  const dashboard=!$("dashboard-view").classList.contains("hidden");
- const button=(label,target)=>({label,run:()=>{setMomoAiPanel(false);target.click();}});
+ const viewer=currentUserId,orgId=selectedOrg?.id;
+ const button=(label,target)=>({label,run:()=>{
+  if(!target?.isConnected||currentUserId!==viewer||selectedOrg?.id!==orgId||workspace!==!$("workspace-view").hidden)return;
+  setMomoAiPanel(false);target.click();
+ }});
+ if(answer.action==="inbox"&&workspace)return {button:button("알림함 열기",$("notification-inbox-btn"))};
  if(answer.module){
-  const card=workspace?momoAiModuleCards()[answer.module]:null;
+  const card=workspace?momoAiModuleCards()[educationCardKey(answer.module,educationKeys(selectedOrg))]:null;
   if(card)return {hint:"",button:button("‘"+(card.querySelector("h3")?.textContent||moduleInfo[answer.module][1])+"’ 열기",card)};
   if(!workspace)return {hint:"‘나의 모임’에서 모임을 먼저 선택해 주세요."};
   if(canConfigureModules(selectedOrg))return {hint:"이 모임에서 아직 사용하지 않는 관리항목입니다.",button:button("관리항목 설정 열기",$("module-settings-btn"))};
@@ -4422,21 +4492,70 @@ function momoAiAddMessage(text,who,action){
  list.append(row);
  list.scrollTop=list.scrollHeight;
 }
-function momoAiSubmit(question,fromVoice=false){
+let assistantGeneration=0;
+function resetAssistantContext(){
+ assistantGeneration++;
+ setMomoAiPanel(false);
+ $("momo-ai-messages").replaceChildren();
+ $("momo-ai-input").value="";
+ momoAiStatus("");
+}
+async function runAssistantRead(intent,org,viewer){
+ const spec=resolveAction(intent);
+ const current=()=>!!viewer&&!!org&&selectedOrg?.id===org.id&&currentUserId===viewer&&!$("workspace-view").hidden;
+ if(!spec||!current())return {text:"나의 모임에서 조회할 모임을 먼저 선택해 주세요."};
+ const prefix=org.name+" · ";
+ if(spec.id==="notifications.unread"){
+  const {count,error}=await withListTimeout(supabase.from("organization_notifications").select("id",{head:true,count:"exact"}).eq("organization_id",org.id).eq("recipient_user_id",viewer).is("read_at",null));
+  if(error||count==null)throw Error();
+  return {text:prefix+"안 읽은 알림 "+count+"건입니다.",action:"inbox"};
+ }
+ if(spec.module!=="schedule"||!workspaceHas("schedule"))return {text:"사용할 수 있는 일정 메뉴가 없습니다.",module:"schedule"};
+ const now=new Date(),[start,end]=scheduleWindow(spec.id,now);
+ let q=supabase.from("organization_schedules").select("title,event_date,event_time,location")
+  .eq("organization_id",org.id).gte("event_date",start);
+ if(end)q=q.lte("event_date",end);
+ else q=q.or("event_date.gt."+start+",event_time.is.null,event_time.gte."+new Date(now.getTime()+32400000).toISOString().slice(11,19));
+ const {data,error}=await withListTimeout(q.order("event_date").order("event_time",{nullsFirst:false}).order("id").limit(end?6:1));
+ if(error||!data)throw Error();
+ const lines=data.slice(0,5).map(r=>[r.event_date,r.event_time?.slice(0,5)||"시간 미정",r.title,r.location].filter(Boolean).join(" · "));
+ if(data.length>5)lines.push("추가 일정은 일정 메뉴에서 확인하세요.");
+ return {text:prefix+spec.label+" (한국 시간)\n"+(lines.join("\n")||"등록된 모임 일정이 없습니다."),module:"schedule"};
+}
+function localModuleHelp(q,labels){
+ const normalize=s=>s.replace(/\s/g,"").toLowerCase();
+ const question=normalize(q);
+ for(const [key,label] of Object.entries(labels)){
+  if(!key.startsWith("custom:"))continue;
+  const aliases=momoAiModuleCards()[key]?.dataset.aliases?.split(" ")||[];
+  if([label,...aliases].some(v=>v&&normalize(v).length>=2&&question.includes(normalize(v))))return {module:key,text:label+"에서 등록된 기록을 조회하거나 검색할 수 있습니다."};
+ }
+ const t=templates.find(t=>[t.name,...t.aliases].some(v=>question.includes(normalize(v))));
+ if(t)return {text:t.name+" 양식으로 "+t.description+" 기능을 추가할 수 있습니다.",action:"settings"};
+ return answerHelp(q,moduleRegistry,labels);
+}
+async function momoAiSubmit(question,fromVoice=false){
  const q=question.trim();if(!q)return;
- const workspace=!$("workspace-view").classList.contains("hidden");
- const labels=workspace?Object.fromEntries(Object.entries(momoAiModuleCards())
-  .map(([key,card])=>[key,card.querySelector("h3")?.textContent])):{};
- const answer=answerHelp(q,moduleRegistry,labels);
+ const viewer=currentUserId,org=selectedOrg,workspace=!$("workspace-view").hidden;
+ const generation=++assistantGeneration;
+ const valid=()=>generation===assistantGeneration&&currentUserId===viewer&&selectedOrg?.id===org?.id&&workspace===!$("workspace-view").hidden;
+ const labels=workspace?Object.fromEntries(Object.entries(momoAiModuleCards()).map(([key,card])=>[key,card.querySelector("h3")?.textContent])):{};
+ const intent=parseAction(q);
+ momoAiAddMessage(q,"user");
+ let answer;
+ try{
+  if(intent)momoAiStatus("모임 기록을 확인하고 있습니다…");
+  answer=intent?await runAssistantRead(intent,org,viewer):localModuleHelp(q,labels);
+ }catch{answer={text:"기록을 확인하지 못했습니다. 잠시 후 다시 조회해 주세요."};}
+ if(!valid())return;
  const {hint,button}=momoAiAction(answer);
  const response=[answer.text,hint].filter(Boolean).join(" ");
- momoAiAddMessage(q,"user");
  momoAiAddMessage(response,"bot",button);
  momoAiStatus("");
- if(fromVoice)momoAiSpeak(response);
+ if(fromVoice&&!$("momo-ai-panel").classList.contains("hidden"))momoAiSpeak(response);
 }
 const shortcuts=$("momo-ai-shortcuts");
-for(const [label,question] of helpShortcuts){
+for(const [label,question] of [...actionCatalog.map(t=>[t.label,t.label]),...helpShortcuts]){
  shortcuts.append(act(label,"momo-ai-shortcut",()=>momoAiSubmit(question)));
 }
 $("momo-ai-toggle").addEventListener("click",()=>setMomoAiPanel($("momo-ai-panel").classList.contains("hidden")));
