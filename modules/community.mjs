@@ -1,4 +1,4 @@
-export function createCommunityModules({ $, el, act, makeForm, makeField, makeTextArea, makeSelect, loadPagedRows, canManageOrg, getContext, supabase, moduleMsg, localToday, safeExternalUrl, accountNickname, callMemberManager, setBusy, money, memberTerms, openSocialShare, rosterName }) {
+export function createCommunityModules({ activityPicker, $, el, act, makeForm, makeField, makeTextArea, makeSelect, loadPagedRows, canManageOrg, getContext, supabase, moduleMsg, localToday, safeExternalUrl, accountNickname, callMemberManager, setBusy, money, memberTerms, openSocialShare, rosterName }) {
  function context(key) {
   const {org,userId}=getContext();
   const root=$("module-content");
@@ -123,13 +123,14 @@ export function createCommunityModules({ $, el, act, makeForm, makeField, makeTe
   hours.querySelector("input").max="24";
   minutes.querySelector("input").max="59";
   const id=crypto.randomUUID();
-  editor("봉사 시간 제출","제출",[date,activity,hours,minutes],button=>{
+  const volunteerForm=editor("봉사 시간 제출","제출",[date,activity,hours,minutes],button=>{
    const activityDate=fieldValue(date);
    const title=fieldValue(activity);
    const duration=Number(fieldValue(hours))*60+Number(fieldValue(minutes));
    if(!title||!activityDate||activityDate>localToday()||!Number.isInteger(duration)||duration<1||duration>1440){
     moduleMsg("활동 내용, 날짜와 봉사 시간(1분~24시간)을 확인해 주세요.");return;
    }
+   if(items.some(x=>x.user_id===userId&&x.activity_date===activityDate&&x.activity===title&&x.decision!=="rejected")&&!confirm("같은 날 같은 이름의 봉사 기록이 있습니다. 별도 활동으로 추가할까요?"))return;
    save(button,async()=>{
     const record={id,organization_id:org.id,user_id:userId,activity_date:activityDate,activity:title,minutes:duration};
     const result=await table("organization_volunteer_logs").insert(record);
@@ -138,6 +139,7 @@ export function createCommunityModules({ $, el, act, makeForm, makeField, makeTe
     return existing.data?existing:{error:existing.error||new Error("이전에 제출한 기록을 확인해 주세요.")};
    },()=>renderVolunteerHours(activityDate.slice(0,4)));
   });
+  activityPicker?.(volunteerForm,{date:"volunteer-date",title:"volunteer-name"},["duty_roster"]);
   const labels={pending:"검토 대기",approved:"승인",rejected:"반려"};
   for(const item of selected){
    const card=article(item.activity,item.activity_date+" · "+volunteerMinutesText(item.minutes)+" · "+labels[item.decision]+
