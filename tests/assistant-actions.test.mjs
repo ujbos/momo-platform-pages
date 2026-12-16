@@ -51,3 +51,23 @@ test("월납을 미납으로 단정하지 않음",()=>{
  assert.match(duesPersonal({}, {payment_plan:"annual",annual_paid:true},3),/완납 확인/);
  assert.match(duesPersonal({payment_plan:"exempt"},null,3),/제외/);
 });
+
+import {draftKinds,draftKind,draftFields,buildDraft,reportText} from "../modules/assistant-actions.mjs";
+test("업무 메뉴와 변경 요청 분리",()=>{
+ for(const [kind,label] of Object.entries(draftKinds))assert.equal(draftKind(label),kind);
+ for(const q of ["공지 초안 삭제","지난달 운영보고서","오늘 일정"])assert.equal(draftKind(q),null);
+});
+test("일정 날짜 검증과 연말 처리",()=>{
+ const today="2026-12-31";
+ assert.deepEqual(draftFields("내일 9:30 축구 일정 등록해줘",today),{title:"축구",date:"2027-01-01",time:"09:30",place:""});
+ assert.equal(draftFields("2027-02-29 공지 초안",today).date,"");
+});
+test("행사별 목록과 공지",()=>{
+ const f={title:"송년회",place:"강당",date:"2026-12-20",time:"18:00"};
+ assert.match(buildDraft("notice","모모",f),/2026-12-20 18:00.*강당/s);
+ assert.match(buildDraft("checklist","모모",f),/메뉴/);
+ assert.doesNotMatch(buildDraft("checklist","모모",f),/조끼/);
+});
+test("보고서 기간과 누락 표시",()=>{
+ assert.match(reportText("모모","2026-12-16",["조회 실패"]),/2026-12-01 ~ 2026-12-16.*조회 실패/s);
+});
