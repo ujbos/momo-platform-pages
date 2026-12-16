@@ -2475,14 +2475,19 @@ async function renderTournament(){
 }
 async function renderOfferings(){
  const root=$("module-content");root.replaceChildren();
- const isAdmin=canManageOrg(selectedOrg);
- const access=await supabase.from("religious_offering_managers").select("user_id").eq("organization_id",selectedOrg.id).eq("user_id",currentUserId).maybeSingle();
+ const org=selectedOrg,viewer=currentUserId;
+ const current=()=>selectedOrg?.id===org.id&&currentUserId===viewer&&activeModule==="offerings";
+ const isAdmin=canManageOrg(org);
+ const access=await supabase.from("religious_offering_managers").select("user_id").eq("organization_id",org.id).eq("user_id",currentUserId).maybeSingle();
+ if(!current())return;
  if(access.error)throw access.error;
  const canEdit=isAdmin||!!access.data;
  if(isAdmin){
-  const people=await supabase.from("organization_people").select("full_name,linked_user_id").eq("organization_id",selectedOrg.id).eq("is_active",true).not("linked_user_id","is",null).order("full_name");
+  const people=await supabase.from("organization_people").select("full_name,linked_user_id").eq("organization_id",org.id).eq("is_active",true).not("linked_user_id","is",null).order("full_name");
+  if(!current())return;
   if(people.error)throw people.error;
-  const managers=await supabase.from("religious_offering_managers").select("user_id").eq("organization_id",selectedOrg.id);
+  const managers=await supabase.from("religious_offering_managers").select("user_id").eq("organization_id",org.id);
+  if(!current())return;
   if(managers.error)throw managers.error;
   const nameByUser=new Map((people.data||[]).map(p=>[p.linked_user_id,p.full_name]));
   const box=el("section",null,"custom-record-card");box.append(el("h3","헌금 담당자 지정"));
@@ -2490,7 +2495,7 @@ async function renderOfferings(){
   (people.data||[]).filter(p=>!(managers.data||[]).some(m=>m.user_id===p.linked_user_id)).forEach(p=>picker.append(new Option(rosterName(p),p.linked_user_id)));
   const add=act("담당자 추가","button-primary",async()=>{
    if(!picker.value)return moduleMsg("먼저 담당자를 선택해 주세요.");
-   const q=await supabase.from("religious_offering_managers").upsert({organization_id:selectedOrg.id,user_id:picker.value,assigned_by:currentUserId},{onConflict:"organization_id,user_id"});
+   const q=await supabase.from("religious_offering_managers").upsert({organization_id:org.id,user_id:picker.value,assigned_by:currentUserId},{onConflict:"organization_id,user_id"});
    if(q.error)return moduleMsg(q.error.message);await renderOfferings();toast("헌금 담당자를 지정했습니다.");
   });
   box.append(picker,add);
@@ -2498,7 +2503,7 @@ async function renderOfferings(){
    const row=el("div",null,"module-tools");row.append(el("span",nameByUser.get(m.user_id)||"연결 회원"));
    row.append(act("담당 해제","button-danger",async()=>{
     if(!confirm("이 회원의 헌금 전체 조회·관리 권한을 해제할까요?"))return;
-    const q=await supabase.from("religious_offering_managers").delete().eq("organization_id",selectedOrg.id).eq("user_id",m.user_id);
+    const q=await supabase.from("religious_offering_managers").delete().eq("organization_id",org.id).eq("user_id",m.user_id);
     if(q.error)return moduleMsg(q.error.message);await renderOfferings();toast("헌금 담당 권한을 해제했습니다.");
    }));box.append(row);
   });
@@ -2507,6 +2512,7 @@ async function renderOfferings(){
  }
  if(canEdit){
   const people=await peopleList();
+  if(!current())return;
   const form=makeForm("offering-create-form","헌금 납입 등록");
   const person=el("select");person.id="o-person";person.required=true;person.append(new Option("회원 선택",""));
   people.forEach(p=>person.append(new Option(rosterName(p),p.id)));
@@ -2519,19 +2525,23 @@ async function renderOfferings(){
    makeField("메모 (선택)","o-memo","text","","")
   );
   form.addEventListener("submit",async e=>{
-   e.preventDefault();const btn=form.querySelector('[type="submit"]');setBusy(btn,true,"저장 중…");
+   e.preventDefault();const btn=form.querySelector('[type="submit"]');if(btn.disabled||!current())return;setBusy(btn,true,"저장 중…");
    try{
-    const amount=Number($("o-amount").value);if(!Number.isFinite(amount)||amount<=0)throw new Error("금액은 0보다 크게 입력해 주세요.");
-    const payload={organization_id:selectedOrg.id,person_id:$("o-person").value,offering_type:$("o-type").value,amount,offering_date:$("o-date").value||localToday(),memo:$("o-memo").value.trim(),entered_by:currentUserId};
+    const amount=Number($("o-amount").value);if(!Number.isSafeInteger(amount)||amount<=0)throw new Error("금액은 0보다 크게 입력해 주세요.");
+    const payload={organization_id:org.id,person_id:$("o-person").value,offering_type:$("o-type").value,amount,offering_date:$("o-date").value||localToday(),memo:$("o-memo").value.trim(),entered_by:currentUserId};
     if(!payload.person_id)throw new Error("회원을 선택해 주세요.");
+    const check=await supabase.from("religious_offering_records").select("id").eq("organization_id",org.id).eq("person_id",payload.person_id).eq("offering_date",payload.offering_date).eq("offering_type",payload.offering_type).eq("amount",amount).limit(1);
+    if(!current())return;
+    if(check.error)throw new Error("중복 헌금 여부를 확인할 수 없습니다. 다시 시도해 주세요.");
+    if(check.data?.length&&!confirm("같은 회원·날짜·종류·금액의 헌금이 있습니다. 별도 건으로 추가할까요?"))return;
     const q=await supabase.from("religious_offering_records").insert(payload);if(q.error)throw q.error;
-    await renderOfferings();toast("헌금 내역을 등록했습니다.");
+    if(current()){toast("헌금 내역을 등록했습니다.");await renderOfferings().catch(()=>moduleMsg("등록 완료 · 목록을 다시 열어 주세요."));}
    }catch(err){moduleMsg(err.message||"헌금 내역을 저장하지 못했습니다.");}finally{setBusy(btn,false);}
   });
   root.append(form);
  }else root.append(el("p",memberTerms("본인에게 연결된 회원 계정의 헌금 내역만 표시됩니다. 개인별 헌금 내역은 다른 회원에게 공개되지 않습니다."),"muted"));
- const {data,error}=await supabase.from("religious_offering_records").select("id,offering_type,amount,offering_date,memo,person_id,organization_people(full_name,linked_user_id)").eq("organization_id",selectedOrg.id).order("offering_date",{ascending:false}).limit(500);
- if(error)throw error;
+ const data=await loadPagedRows(()=>supabase.from("religious_offering_records").select("id,offering_type,amount,offering_date,memo,person_id,organization_people(full_name,linked_user_id)").eq("organization_id",org.id).order("offering_date",{ascending:false}).order("id"));
+ if(!current())return;
  const labels={tithe:"십일조",sunday:"주일헌금",thanksgiving:"감사헌금",mission:"선교헌금",building:"건축헌금",other:"기타"};
  const total=(data||[]).reduce((sum,x)=>sum+Number(x.amount||0),0);
  root.append(el("p",canEdit?"관리 권한으로 조회 가능한 내역 합계: "+total.toLocaleString("ko-KR")+"원":"본인 내역 합계: "+total.toLocaleString("ko-KR")+"원","attendance-summary"));
@@ -3072,6 +3082,128 @@ async function loadFinanceTransactions(organizationId){
  }
 }
 
+function duesSnapshot(people,records,month){
+ const plans=new Map(records.map(r=>[r.person_id,r]));
+ let annual=0,annualPaid=0,monthly=0,monthlyPaid=0;
+ for(const person of people){
+  const record=plans.get(person.id);
+  const plan=record?.payment_plan||person.payment_plan||"annual";
+  if(plan==="annual"){annual++;if(record?.annual_paid)annualPaid++;}
+  if(plan==="monthly"){monthly++;if(record?.monthly_paid?.[String(Number(month))])monthlyPaid++;}
+ }
+ return {annual,annualPaid,monthly,monthlyPaid};
+}
+function sumWon(rows,field="amount"){
+ return rows.reduce((sum,row)=>{
+  const n=Number(row[field]);
+  if(row[field]==null||!Number.isSafeInteger(n)||n<0||!Number.isSafeInteger(sum+n))throw Error("금액 확인 필요");
+  return sum+n;
+ },0);
+}
+function eventSnapshot(events,shares){
+ const groups=new Map(events.map(e=>[e.id,[]]));
+ for(const share of shares)groups.get(share.expense_id)?.push(share);
+ return events.map(e=>{
+  const rows=groups.get(e.id),cost=sumWon([e],"total_amount");
+  const complete=rows.length>0&&sumWon(rows)===cost;
+  return {...e,cost,paid:complete?sumWon(rows.filter(r=>r.paid)):null};
+ });
+}
+function financeReference(org,openEntry){
+ const viewer=currentUserId,panel=el("details",null,"finance-secondary"),body=el("div");
+ const valid=()=>panel.open&&panel.isConnected&&selectedOrg?.id===org.id&&currentUserId===viewer&&activeModule==="finance"&&canManageOrg(selectedOrg);
+ const month=makeField("참고 집계 월","finance-reference-month","month",localToday().slice(0,7));
+ const input=month.querySelector("input");
+ const reload=act("다시 조회","button-ghost",refresh);
+ panel.append(el("summary","회비·행사비·헌금 월별 대조"),el("p","참고 집계는 장부 잔액에 더하지 않습니다. 불러온 거래는 실제 입출금을 확인한 뒤 저장하세요.","muted"),month,reload,body);
+ let version=0;
+ async function refresh(){
+  const request=++version;
+  try{
+  if(!valid())return;
+  const period=input.value;
+  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)){body.replaceChildren(el("p","조회 월을 선택해 주세요."));return;}
+  const current=()=>request===version&&valid()&&input.value===period;
+  const [year,m]=period.split("-").map(Number);
+  const end=period+"-"+new Date(Date.UTC(year,m,0)).getUTCDate();
+  const read=(table,cols,order,where=q=>q)=>loadPagedRows(()=>where(supabase.from(table).select(cols).eq("organization_id",org.id)).order(order));
+  const byMonth=key=>q=>q.gte(key,period+"-01").lte(key,end);
+  body.replaceChildren(el("p","장부를 확인하고 있습니다…"));
+  const rows=await read("finance_transactions","transaction_type,transaction_date,amount","id",byMonth("transaction_date"));
+  if(!current())return;
+  body.replaceChildren(el("p",period+" 장부 · 수입 "+money(sumWon(rows.filter(r=>r.transaction_type==="income")))+" · 지출 "+money(sumWon(rows.filter(r=>r.transaction_type==="expense"))),"attendance-summary"));
+  const section=async(key,title,run)=>{
+   if(!workspaceHas(key))return;
+   const box=el("section",null,"custom-record-card");
+   box.append(el("h3",title),el("p","조회 중…"));body.append(box);
+   try{
+    const paint=await run();
+    if(!current())return;
+    box.replaceChildren(el("h3",title));paint(box);
+   }catch{if(current())box.replaceChildren(el("h3",title),el("p","집계를 확인할 수 없습니다. 다시 조회해 주세요."));}
+  };
+  function draft(box,label,category,type,date,amount,description){
+   if(!canOperate("finance","create"))return;
+   const similar=amount&&rows.some(x=>x.transaction_date===date&&x.transaction_type===type&&Number(x.amount)===amount);
+   if(similar)box.append(el("p","같은 날짜·구분·금액의 장부 거래가 있습니다.","muted"));
+   box.append(act(label,"button-ghost",()=>{
+    if(!current()||!canOperate("finance","create"))return;
+    openEntry(null,null,{category,type,date,amount,description}).catch(e=>moduleMsg(e.message));
+   }));
+  }
+  await Promise.all([
+   section("dues","회비 납부 현황",async()=>{
+    const [people,dues]=await Promise.all([
+     read("organization_people","id,payment_plan","id",q=>q.eq("is_active",true)),
+     read("organization_dues","person_id,payment_plan,annual_paid,monthly_paid","person_id",q=>q.eq("dues_year",year))
+    ]);
+    const d=duesSnapshot(people,dues,m);
+    return box=>{
+     box.append(el("p",year+"년 연납 완납 "+d.annualPaid+"/"+d.annual+"명 · "+m+"월 월납 납부 "+d.monthlyPaid+"/"+d.monthly+"명"),el("p","현재 활동 회원 기준 · 회비 금액과 실제 입금일은 직접 입력하세요.","muted"));
+     draft(box,"회비 수입 입력","회비","income","",null,period+" 회비");
+    };
+   }),
+   section("event_expenses","행사비 · 행사일 기준",async()=>{
+    const events=await read("organization_event_expenses","id,title,event_date,total_amount","id",byMonth("event_date"));
+    const shares=[];
+    for(let i=0;i<events.length;i+=50){
+     if(!current())return ()=>{};
+     const ids=events.slice(i,i+50).map(e=>e.id);
+     shares.push(...await loadPagedRows(()=>supabase.from("organization_event_expense_shares").select("expense_id,amount,paid").eq("organization_id",org.id).in("expense_id",ids).order("expense_id").order("participant_order")));
+    }
+    const list=eventSnapshot(events,shares).sort((a,b)=>b.event_date.localeCompare(a.event_date));
+    return box=>{
+     const total=sumWon(list,"cost"),complete=list.every(e=>e.paid!==null),paid=complete?sumWon(list,"paid"):null;
+     box.append(el("p",list.length+"건 · 총비용 "+money(total)),el("p",complete?"분담금 납부 "+money(paid)+" · 남은 금액 "+money(total-paid):"일부 분담금 내역을 확인할 수 없습니다."));
+     for(const e of list){
+      const line=el("details");line.append(el("summary",e.event_date+" · "+e.title+" · "+money(e.cost)));
+      line.append(el("p",e.paid==null?"납부액 확인 필요":"분담금 납부 "+money(e.paid)));
+      draft(line,"행사비 지출 불러오기","행사비","expense",e.event_date,e.cost,e.title);
+      box.append(line);
+     }
+    };
+   }),
+   section("offerings","헌금 · 납입일 기준",async()=>{
+    const records=await read("religious_offering_records","offering_date,amount","id",byMonth("offering_date"));
+    const daily=new Map();
+    for(const row of records){const k=row.offering_date;if(!daily.has(k))daily.set(k,[]);daily.get(k).push(row);}
+    return box=>{
+     box.append(el("p","조회 가능한 헌금 합계 "+money(sumWon(records))),el("p","장부에 저장하면 재정 열람자에게 날짜와 합계가 공개됩니다. 이름과 메모는 가져오지 않습니다.","muted"));
+     for(const date of [...daily.keys()].sort().reverse()){
+      const amount=sumWon(daily.get(date));
+      const line=el("details");line.append(el("summary",date+" · "+money(amount)));
+      draft(line,"일별 헌금 수입 불러오기","헌금","income",date,amount,"일별 헌금 합계");
+      box.append(line);
+     }
+    };
+   })
+  ]);
+  }catch{if(request===version&&valid())body.replaceChildren(el("p","장부 조회 실패 · 다시 조회해 주세요."));}
+ }
+ panel.ontoggle=()=>{if(panel.open)refresh();else{version++;body.replaceChildren();}};
+ input.onchange=refresh;
+ return panel;
+}
 async function renderFinance(selectedPeriod={}){
  const root=$("module-content");
  const organization=selectedOrg;
@@ -3110,7 +3242,8 @@ async function renderFinance(selectedPeriod={}){
  if(canOperate("finance","create")){
   root.append(act("＋ 새 거래 등록","button-primary",()=>openFinanceEntry().catch(error=>moduleMsg(error.message))));
  }
- async function openFinanceEntry(p,replaceDialog=null){
+ if(canManageOrg(organization)&&["dues","event_expenses","offerings"].some(workspaceHas))root.append(financeReference(organization,openFinanceEntry));
+ async function openFinanceEntry(p,replaceDialog=null,draft=null){
   if(!canOperate("finance",p?"update":"create")||root.querySelector(".finance-entry-dialog[open]:not(.finance-transaction-dialog)"))return;
   const dialog=el("dialog",null,"dialog finance-entry-dialog");
   const title=el("h2",p?"거래 수정":"새 거래 등록");
@@ -3132,6 +3265,12 @@ async function renderFinance(selectedPeriod={}){
    makeMoneyField("금액(원)","f-amount",p?.amount),
    makeField("내용 (선택)","f-desc","text",p?.description,"")
   );
+  if(draft){
+   for(const [id,value] of Object.entries({"f-date":draft.date,"f-type":draft.type,"f-category":draft.category,"f-amount":draft.amount??"","f-desc":draft.description})){
+    const node=f.querySelector("#"+id);node.value=value;node.dispatchEvent(new Event("input",{bubbles:true}));
+   }
+   message.textContent="입력 초안입니다. 실제 거래 날짜와 금액을 확인하세요.";
+  }
   const receiptLabel=el("label","증빙 파일 (PDF/JPG/PNG/WEBP, 최대 10MB)");
   const receiptInput=el("input");receiptInput.type="file";receiptInput.accept="application/pdf,image/jpeg,image/png,image/webp";receiptLabel.append(receiptInput);f.insertBefore(receiptLabel,f.querySelector('[type="submit"]'));
   if(p?.receipt_path){
@@ -3151,6 +3290,13 @@ async function renderFinance(selectedPeriod={}){
    try{
     const data={organization_id:organization.id,transaction_date:$("f-date").value,transaction_type:$("f-type").value,category:$("f-category").value.trim(),amount:Number($("f-amount").value),description:$("f-desc").value.trim()||null,...(p?{}:{created_by:currentUserId}),receipt_path:p?.receipt_path||null};
     if(!data.transaction_date||!data.category||!Number.isSafeInteger(data.amount)||data.amount<=0)throw new Error("날짜와 항목을 확인하고 금액을 1원 이상의 정수로 입력해 주세요.");
+    if(!p){
+     const check=await supabase.from("finance_transactions").select("id").eq("organization_id",organization.id).eq("transaction_date",data.transaction_date).eq("transaction_type",data.transaction_type).eq("amount",data.amount).limit(1);
+     if(check.error)throw new Error("중복 거래를 확인하지 못했습니다. 잠시 후 다시 시도해 주세요.");
+     if(!dialog.open||selectedOrg?.id!==organization.id)return;
+     if(check.data?.length&&!confirm("같은 날짜·구분·금액의 거래가 이미 있습니다. 별도 거래로 추가할까요?"))return;
+     if(draft?.category==="헌금"&&!confirm("재정 장부 열람자가 이 거래의 날짜·금액·내용을 볼 수 있습니다. 저장할까요?"))return;
+    }
     const file=receiptInput.files?.[0];
     if(file){
      if(!["application/pdf","image/jpeg","image/png","image/webp"].includes(file.type)||file.size>10*1024*1024)throw new Error("PDF/JPG/PNG/WEBP 형식의 10MB 이하 파일만 첨부할 수 있습니다.");
@@ -3177,7 +3323,7 @@ async function renderFinance(selectedPeriod={}){
     if(selectedOrg?.id!==organization.id||!dialog.open)return;
     closeModuleDialog(dialog);
     toast(cleaned?"재정 거래 저장 완료":"저장 완료 · 이전 증빙 정리 실패");
-    await renderFinance({from:$("finance-from").value,to:$("finance-to").value,type:activeType});
+    await renderFinance({from:$("finance-from").value,to:$("finance-to").value,type:data.transaction_type});
    }catch(e){
     if(uploadedPath&&!writeStarted&&!committed)await discardReceipt(uploadedPath);
     const warning=committed?"저장 완료 · 목록을 다시 열어 주세요.":writeStarted?"저장 결과를 확인하지 못했습니다. 재입력 전에 거래 목록을 확인해 주세요.":e.message;
