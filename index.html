@@ -8,7 +8,7 @@
   <title>모모 | 모두의 모임</title>
   <link rel="preconnect" href="https://esm.sh" crossorigin>
   <link rel="preconnect" href="https://oxnzwlkcurqrralspvss.supabase.co" crossorigin>
-  <link rel="modulepreload" href="./app.js?v=20261216-speed">
+  <link rel="modulepreload" href="./app.js?v=20261216-assist1">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./momo-icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css?v=20261216-mobile">
@@ -52,6 +52,11 @@
 #education-admin-tabs button[aria-pressed=true]{background:#17243a;color:white;border-color:#17243a}
 #education-admin-tabs button{align-items:center;justify-content:center;font-size:15px}
 #education-admin-tabs select{background:#eef4fb;color:#17243a;border:1px solid #c2d0e1;border-radius:10px}
+</style>
+<style>
+#momo-ai-messages .momo-ai-message span,#custom-record-list .custom-record-card p{white-space:pre-wrap;overflow-wrap:anywhere}
+#template-fields :is(input,select){min-width:0;max-width:100%;min-height:44px;width:100%}
+#momo-ai-shortcuts{max-height:124px;overflow:auto}
 </style>
 </head>
 <body>
@@ -256,6 +261,7 @@
     <section class="module-market-panel" aria-label="기능 추가">
       <div class="module-market-heading"><strong>🔎 기능 추가</strong><span>필요한 기능을 찾아 추가하세요.</span></div>
       <input id="module-market-search" class="module-market-search" type="search" placeholder="모듈 검색 (예: 교육, 수강관리, 출석)" aria-label="모듈 검색">
+      <details open><summary style="padding:10px 0;cursor:pointer">모임별 기록 양식</summary><div id="template-options" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr));gap:6px"></div><p class="fine-print">양식을 선택한 뒤 아래에서 이름을 확인하고 ‘이 모임에 추가’를 누르세요. 기록은 모임 회원에게 보입니다.</p></details>
       <p id="module-market-count" class="module-market-count" aria-live="polite"></p><p class="fine-print">기능 켜기·끄기는 이 모임에만 적용되며 기존 자료는 보관됩니다. 새 버전이 있으면 여기서 업데이트할 수 있습니다.</p>
     </section>
     <section id="module-update-notice" class="module-update-notice" aria-live="polite" aria-label="모듈 업데이트 알림"></section>
@@ -284,7 +290,7 @@
       <input id="custom-record-id" type="hidden">
       <label>제목<input id="custom-record-title" maxlength="160" placeholder="관리할 내용의 제목" required></label>
       <label>날짜<input id="custom-record-date" type="date"></label>
-      <label>내용<textarea id="custom-record-content" rows="4" maxlength="20000" placeholder="내용을 입력하세요."></textarea></label>
+      <div id="template-fields" hidden style="display:grid;gap:10px"></div><label>내용<textarea id="custom-record-content" rows="4" maxlength="20000" placeholder="내용을 입력하세요."></textarea></label>
       <button id="custom-record-save" class="button button-primary" type="submit">내용 등록</button>
       <button id="custom-record-cancel" class="button button-ghost hidden" type="button">수정 취소</button>
     </form>
@@ -343,16 +349,16 @@
 <dialog id="module-dialog" class="dialog module-dialog"><div class="dialog-head"><div><h2 id="module-title">모듈</h2></div><button type="button" id="module-close" class="close-btn" aria-label="닫기">×</button></div><p id="module-message" class="message" role="status"></p><div id="module-content"></div></dialog>  <section id="momo-ai" class="momo-ai hidden" aria-label="모모 AI 도우미">
     <button id="momo-ai-toggle" class="momo-ai-toggle" type="button" aria-expanded="false" aria-controls="momo-ai-panel">🤖 AI 도우미</button>
     <div id="momo-ai-panel" class="momo-ai-panel hidden">
-      <div class="momo-ai-head"><div><strong>모모 AI 도우미</strong><small>궁금한 기능을 누르거나 물어보세요</small></div><button id="momo-ai-close" type="button" aria-label="닫기">×</button></div>
+      <div class="momo-ai-head"><div><strong>모모 AI 도우미</strong><small>모임 일정과 내 알림을 조회하거나 메뉴를 찾으세요</small></div><button id="momo-ai-close" type="button" aria-label="닫기">×</button></div>
       <div id="momo-ai-shortcuts" class="momo-ai-shortcuts" role="group" aria-label="자주 묻는 질문"></div>
       <div id="momo-ai-messages" class="momo-ai-messages" role="log" aria-label="모모 사용 안내" aria-live="polite"></div>
-      <form id="momo-ai-form" class="momo-ai-controls"><input id="momo-ai-input" type="text" placeholder="예: 낚시 모듈 어디 있어요?" maxlength="300" aria-label="도우미 질문"><button id="momo-ai-send" type="submit">질문</button></form>
+      <form id="momo-ai-form" class="momo-ai-controls"><input id="momo-ai-input" type="text" placeholder="예: 이번 주 일정 알려줘" maxlength="300" aria-label="도우미 질문"><button id="momo-ai-send" type="submit">질문</button></form>
       <button id="momo-ai-mic" class="momo-ai-mic" type="button" aria-pressed="false"><span aria-hidden="true">🎤</span> 말하기</button>
       <p id="momo-ai-status" class="momo-ai-status" role="status"></p>
     </div>
   </section>
   <div id="toast" class="toast" role="status"></div>
-  <script type="module" src="./app.js?v=20261216-speed"></script>
+  <script type="module" src="./app.js?v=20261216-assist1"></script>
 <script>document.getElementById("show-password").addEventListener("change",function(){document.getElementById("password").type=this.checked?"text":"password";});document.getElementById("auth-form").addEventListener("submit",function(){document.getElementById("show-password").checked=false;document.getElementById("password").type="password";});</script>
 <dialog id="education-admin-dialog" style="width:min(720px,94vw);max-height:90dvh;overflow:auto"><div style="display:flex;justify-content:space-between;align-items:center"><h2>교육 관리</h2><button id="education-admin-close" class="button button-ghost" type="button">닫기</button></div><p>관리자 전용 · 학생 개인정보를 안전하게 관리해 주세요.</p><div id="education-admin-tabs" style="display:flex;flex-wrap:wrap;gap:6px"></div><div id="education-admin-content"></div></dialog>
 <dialog id="education-family-dialog" style="width:min(720px,94vw);max-height:90dvh;overflow:auto"><div style="display:flex;justify-content:space-between;align-items:center"><h2>학부모·학생·강사 화면</h2><button id="education-family-close" class="button button-ghost" type="button">닫기</button></div><p class="fine-print">승인된 연결만 자녀 또는 본인의 교육 정보를 볼 수 있습니다.</p><div id="education-family-content"></div></dialog>
