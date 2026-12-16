@@ -329,7 +329,7 @@
     <label><input id="notification-pref-join_request" type="checkbox" checked> 가입 신청 (관리자 전용)</label>
     <button id="notification-pref-save" type="button" class="button button-ghost">알림 설정 저장</button>
   </section>
-  <div class="notification-inbox-toolbar"><button id="notification-mark-all-read" type="button" class="button button-ghost">모두 읽음 처리</button></div>
+  <div class="notification-inbox-toolbar" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center"><label style="display:flex;align-items:center;gap:6px;min-height:44px"><input type="checkbox" id="inbox-unread-only" style="width:21px;height:21px">안 읽은 알림만</label><button id="notification-mark-all-read" type="button" class="button button-ghost">모두 읽음 처리</button></div>
   <div id="notification-inbox-list" class="notification-inbox-list" aria-live="polite"></div>
 </dialog>
 <dialog id="module-dialog" class="dialog module-dialog"><div class="dialog-head"><div><h2 id="module-title">모듈</h2></div><button type="button" id="module-close" class="close-btn" aria-label="닫기">×</button></div><p id="module-message" class="message" role="status"></p><div id="module-content"></div></dialog>  <section id="momo-ai" class="momo-ai hidden" aria-label="모모 AI 도우미">
@@ -344,7 +344,7 @@
     </div>
   </section>
   <div id="toast" class="toast" role="status"></div>
-  <script type="module" src="./app.js?v=20261216-setup"></script>
+  <script type="module" src="./app.js?v=20261216-admin"></script>
 <script>document.getElementById("show-password").addEventListener("change",function(){document.getElementById("password").type=this.checked?"text":"password";});document.getElementById("auth-form").addEventListener("submit",function(){document.getElementById("show-password").checked=false;document.getElementById("password").type="password";});</script>
 <dialog id="education-admin-dialog" style="width:min(720px,94vw);max-height:90dvh;overflow:auto"><div style="display:flex;justify-content:space-between;align-items:center"><h2>교육 관리</h2><button id="education-admin-close" class="button button-ghost" type="button">닫기</button></div><p>관리자 전용 · 학생 개인정보를 안전하게 관리해 주세요.</p><div id="education-admin-tabs" style="display:flex;flex-wrap:wrap;gap:6px"></div><div id="education-admin-content"></div></dialog>
 <dialog id="education-family-dialog" style="width:min(720px,94vw);max-height:90dvh;overflow:auto"><div style="display:flex;justify-content:space-between;align-items:center"><h2>학부모·학생·강사 화면</h2><button id="education-family-close" class="button button-ghost" type="button">닫기</button></div><p class="fine-print">승인된 연결만 자녀 또는 본인의 교육 정보를 볼 수 있습니다.</p><div id="education-family-content"></div></dialog>
