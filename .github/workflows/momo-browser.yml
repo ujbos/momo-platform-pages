@@ -25,6 +25,16 @@ jobs:
           node-version: '22'
       - run: npm install --prefix tests/browser --no-audit --no-fund
       - run: npx --prefix tests/browser playwright install --with-deps chromium
+      - name: JavaScript syntax check
+        run: node --input-type=module --check < app.js
+      - name: ESLint diagnostic
+        working-directory: tests/browser
+        run: npx eslint --no-config-lookup --rule 'no-dupe-keys:error' --rule 'no-unreachable:error' ../../app.js
+        continue-on-error: true
+      - name: Prettier diagnostic
+        working-directory: tests/browser
+        run: npx prettier --check ../../app.js ../../index.html
+        continue-on-error: true
       - run: npm --prefix tests/browser test
       - uses: actions/upload-artifact@v4
         if: always()
