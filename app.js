@@ -2560,8 +2560,8 @@ async function openModule(key){
   else if(key==="meetings")await renderMeetings();
   else if(key==="group_orders")await renderGroupOrders();
   else if(["duty_roster","volunteer_hours","study","welcome_guide","member_care","resource_booking","subgroups","activity_handover","scripture","class_passes","operation_requests","cooking","hiking","fishing","equipment_shops"].includes(key)){
-   const {createCommunityModules}=await import("./modules/community.mjs?v=20261211-onboarding");
-   const modules=createCommunityModules({
+   const {createCommunityModules}=await import("./modules/community.mjs?v=20261216-actions");
+   const modules=createCommunityModules({activityPicker,
     $,el,act,makeForm,makeField,makeTextArea,makeSelect,loadPagedRows,canManageOrg,
     getContext:()=>({org:selectedOrg,userId:currentUserId,activeModule}),
     supabase,moduleMsg,localToday,safeExternalUrl,accountNickname,callMemberManager,setBusy,money,memberTerms,openSocialShare,rosterName
@@ -3553,6 +3553,75 @@ function attendanceDialog(titleText,className){
  return {dialog,content,close};
 }
 
+function workspaceHas(key){
+ return !!$("module-grid").querySelector('[data-module-key="'+key+'"]');
+}
+function sameActivity(rows,date,title,ignoreId=null){
+ const normalize=v=>String(v??"").trim().replace(/\s+/g," ").toLowerCase();
+ return rows.some(r=>(ignoreId==null||r.id!==ignoreId)&&r.event_date===date&&normalize(r.title)===normalize(title));
+}
+function activityPicker(form,fields,sources){
+ const orgId=selectedOrg?.id,viewer=currentUserId,module=activeModule;
+ const definitions={
+  schedule:["일정","organization_schedules","event_date","id,title,event_date,event_time,location,content"],
+  attendance:["출석 행사","attendance_events","event_date","id,title,event_date"],
+  meals:["식사 모임","meal_events","event_date","id,title,event_date"],
+  duty_roster:["내 당번","organization_duties","duty_date","id,title,duty_date"]
+ };
+ const valid=()=>form.isConnected&&selectedOrg?.id===orgId&&currentUserId===viewer&&activeModule===module;
+ const enabled=sources.filter(k=>definitions[k]&&workspaceHas(k));
+ if(!enabled.length)return;
+ const box=el("details"),head=el("summary",enabled.length===1?definitions[enabled[0]][0]+" 불러오기":"기존 행사 불러오기");
+ head.style.cssText="padding:12px;background:#edf4fc;border-radius:10px;cursor:pointer;font-weight:700";
+ const body=el("div"),status=el("p",null,"muted"),options=el("select"),query=el("input");
+ status.setAttribute("role","status");
+ query.type="search";query.placeholder="이름 또는 날짜 검색";query.setAttribute("aria-label",query.placeholder);
+ query.addEventListener("keydown",e=>{if(e.key==="Enter")e.preventDefault();});
+ options.setAttribute("aria-label","불러올 기록 선택");
+ for(const input of [query,options])input.style.cssText="width:100%;min-width:0;max-width:100%;min-height:44px;box-sizing:border-box;font-size:16px";
+ body.style.cssText="min-width:0;display:grid;grid-template-columns:minmax(0,1fr);gap:6px";
+ box.style.minWidth="0";
+ const inputs=Object.entries(fields).map(([key,id])=>[key,form.querySelector("#"+id)]);
+ const initial=new Map(inputs.map(([key,node])=>[key,node.value]));
+ let records=[],version=0;
+ function filter(){
+  const term=query.value.trim().toLowerCase();
+  const choices=records.filter(r=>r.label.toLowerCase().includes(term));
+  options.replaceChildren(new Option(choices.length?"기록 선택 ("+choices.length+"건)":"해당 기록 없음",""),...choices.map(r=>new Option(r.label,r.id)));
+  apply.disabled=true;
+ }
+ const apply=act("입력란에 적용","button-ghost",()=>{
+  const row=records.find(r=>r.id===options.value);
+  if(!valid()||!row||!workspaceHas(row.source)||form.querySelector('[type="submit"]').disabled)return;
+  const changes=inputs.filter(([k,node])=>node.value!==row[k]&&row[k]!=null);
+  if(changes.some(([k,node])=>node.maxLength>0&&row[k].length>node.maxLength)){status.textContent="입력 가능한 길이를 넘습니다. 직접 입력해 주세요.";return;}
+  if(changes.some(([k,node])=>node.value&&node.value!==initial.get(k))&&!confirm("이미 입력한 항목을 선택한 기록으로 바꿀까요?"))return;
+  for(const [k,node] of changes){node.value=row[k];node.dispatchEvent(new Event("input",{bubbles:true}));}
+  box.open=false;head.textContent="다시 불러오기";
+ });
+ options.onchange=()=>{apply.disabled=!options.value;};
+ query.oninput=filter;
+ box.append(head,status,body);form.prepend(box);
+ box.ontoggle=async()=>{
+  const request=++version;
+  if(!box.open||!valid())return;
+  body.replaceChildren();status.textContent="기록을 불러오는 중…";
+  const results=await Promise.allSettled(enabled.map(async key=>{
+   const [label,table,date,columns]=definitions[key];
+   const rows=await loadPagedRows(()=>{
+    let q=supabase.from(table).select(columns).eq("organization_id",orgId);
+    if(key==="duty_roster")q=q.eq("assignee_user_id",viewer).lte(date,localToday());
+    return q.order(date,{ascending:false}).order("id");
+   });
+   return rows.map(r=>({source:key,id:key+":"+r.id,title:r.title,date:r[date],time:r.event_time?.slice(0,5)??"",place:r.location??"",description:r.content??"",label:r[date]+(r.event_time?" "+r.event_time.slice(0,5):"")+" · "+label+" · "+r.title}));
+  }));
+  if(!valid()||request!==version)return;
+  records=results.flatMap(r=>r.status==="fulfilled"?r.value:[]).sort((x,y)=>y.date.localeCompare(x.date));
+  const failed=results.flatMap((r,i)=>r.status==="rejected"?[definitions[enabled[i]][0]]:[]);
+  status.textContent=failed.length?failed.join(", ")+" 조회 실패 · 접었다 열면 다시 시도합니다.":records.length?"입력만 도와드립니다. 내용을 확인한 뒤 저장하세요.":"불러올 기록이 없습니다.";
+  if(records.length){query.value="";filter();body.append(query,options,apply);}
+ };
+}
 async function renderAttendance(){
  const root=$("module-content");
  const organizationId=selectedOrg.id;
@@ -3833,6 +3902,7 @@ async function renderAttendance(){
   const message=el("p",null,"message");
   message.setAttribute("role","status");
   form.prepend(date,name,description);
+  if(!existing)activityPicker(form,{date:"a-date",title:"a-title",description:"a-desc"},["schedule"]);
   async function refreshAfterSave(){
    if(activeModule!=="attendance"||selectedOrg?.id!==organizationId||!$("module-dialog").open)return;
    try{await renderAttendance();}
@@ -3844,6 +3914,7 @@ async function renderAttendance(){
    if(button.disabled||selectedOrg?.id!==organizationId||!canOperate("attendance",operation))return;
    const eventDate=date.querySelector("input").value;
    if(!eventDate){message.textContent="행사 날짜를 입력해 주세요.";return;}
+   if(sameActivity(events,eventDate,name.querySelector("input").value.trim()||eventDate,existing?.id)&&!confirm("같은 날짜와 이름의 출석 행사가 있습니다. 그래도 저장할까요?"))return;
    setBusy(button,true,existing?"저장 중…":"등록 중…");
    close.disabled=true;
    message.textContent="";
@@ -4784,6 +4855,7 @@ async function renderEventExpenses(openId=null){
      amountInput.addEventListener("input",refreshPreview);
      picker.append(search,list);
      form.prepend(title,date,total,picker,preview,status);
+     activityPicker(form,{title:"expense-title",date:"expense-date"},["schedule","attendance","meals"]);
      editor.append(form);
      refreshPreview();
      form.addEventListener("submit",async event=>{
@@ -4799,7 +4871,7 @@ async function renderEventExpenses(openId=null){
        status.textContent=eventExpensePreview(amount,participants.length);
        return;
       }
-      if(!confirm(name+" · "+money(amount)+"을 "+participants.length+"명에게 분담할까요?"))return;
+      if(!confirm((sameActivity(expenses,eventDate,name)?"같은 날짜와 이름의 정산이 이미 있습니다.\n":"")+name+" · "+money(amount)+"을 "+participants.length+"명에게 분담할까요?"))return;
       setBusy(button,true,"등록 중…");
       status.textContent="";
       try{
@@ -5591,7 +5663,12 @@ async function renderSchedules(editId){
  const rows=items.map(p=>{const a=el("div",null,"module-actions");
  const title=el("div",p.title,"schedule-title");
  a.append(act("SNS 공유","button-ghost",()=>shareOrganizationRecord(organization,"schedule",p.id)));
- if(p.attendance_survey_enabled)title.append(el("small","참석 조사는 투표·설문에서 확인","muted"));
+ if(p.attendance_survey_enabled&&workspaceHas("polls")){
+  const closed=(p.attendance_survey_deadline||p.event_date)<scheduleSurveyKoreaDate();
+  a.prepend(act(closed?"마감된 조사 보기":"참석 조사 열기","button-ghost",()=>{
+   if(activeModule==="schedule"&&selectedOrg?.id===organization.id&&workspaceHas("polls"))openScheduleSurvey(p,root,organization);
+  }));
+ }
  if(canOperate("schedule","update") || canOperate("schedule","delete")){if(canOperate("schedule","update"))a.append(act("수정","button-ghost",()=>renderSchedules(p.id)));if(canOperate("schedule","delete"))a.append(act("삭제","button-danger",async()=>{if(!confirm("이 일정을 삭제할까요?"))return;const q=await supabase.from("organization_schedules").delete().eq("organization_id",selectedOrg.id).eq("id",p.id);if(q.error)moduleMsg(q.error.message);else{toast("일정이 삭제되었습니다.");renderSchedules();}}));}
  return[moduleDate(p.event_date),p.event_time||"-",title,p.location||"-",p.content||"",a];});
  const table=makeTable(["날짜","시간","일정","장소","내용","관리"],rows);const finder=makeListSearch("일정명·장소·내용·날짜 검색","건");
@@ -5790,13 +5867,15 @@ async function renderMeals(){
  if(canOperate("meals","create")){
   const f=makeForm("meal-event-form","식사 모임 만들기");
   f.prepend(makeField("모임명","me-title","text","","예: 운동 후 아침 식사"));
-  f.prepend(makeField("날짜","me-date","date",new Date().toISOString().slice(0,10)));
+  f.prepend(makeField("날짜","me-date","date",localToday()));
   f.prepend(makeField("시간","me-time","time",""));
   f.prepend(makeField("장소","me-location","text","","식당 또는 장소"));
+  activityPicker(f,{date:"me-date",title:"me-title",time:"me-time",place:"me-location"},["schedule","attendance"]);
   if(events.length)root.append(el("p",memberTerms("운영진이 식사 모임을 등록하면 회원이 참석 여부를 선택할 수 있습니다."),"muted"));
   f.addEventListener("submit",async e=>{e.preventDefault();const b=f.querySelector('[type="submit"]');setBusy(b,true,"등록 중…");try{
    const data={organization_id:selectedOrg.id,title:$("me-title").value.trim(),event_date:$("me-date").value,event_time:$("me-time").value||null,location:$("me-location").value.trim()||null,created_by:currentUserId};
    if(!data.title||!data.event_date)throw new Error("모임명과 날짜를 입력해 주세요.");
+   if(sameActivity(events,data.event_date,data.title)&&!confirm("같은 날짜와 이름의 식사 모임이 있습니다. 추가로 등록할까요?"))return;
    const q=await supabase.from("meal_events").insert(data);if(q.error)throw q.error;toast("식사 모임이 등록되었습니다.");await renderMeals();
   }catch(err){moduleMsg(err.message);}finally{setBusy(b,false);}});
   root.append(f);
