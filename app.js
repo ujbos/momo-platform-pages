@@ -2472,6 +2472,31 @@ function makeListSearch(label,unit,note){
  field.addEventListener("input",apply);
  return {box,set(items){rows=items.map(([node,value])=>[node,normalize(value)]);apply();}};
 }
+function compactFileActions(bar,title){
+ const files=el("details"),heading=el("summary",title),body=el("div",null,"module-tools");
+ heading.style.cssText="cursor:pointer;padding:12px 10px;font-weight:600;min-height:44px";
+ files.style.cssText="min-width:0;background:#f3f6fa;border-radius:12px;color:#243752";
+ body.style.cssText="padding:0 10px 10px;margin:0";
+ for(const node of Array.from(bar.children)){
+  if(!node.classList.contains("button-primary"))body.append(node);
+ }
+ files.append(heading,body);
+ bar.append(files);
+ bar.style.cssText="display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0";
+ for(const node of bar.children)node.style.cssText+=";flex:1 1 118px;min-height:44px;width:auto";
+ files.ontoggle=()=>{files.style.flexBasis=files.open?"100%":"118px";};
+}
+function annualDuesStats(members){
+ const annual=members.filter(m=>m.dues.payment_plan==="annual");
+ const paid=annual.filter(m=>m.controls[0].checked).length;
+ const monthly=members.filter(m=>m.dues.payment_plan==="monthly").length;
+ return (annual.length?"연납 완납 "+paid+"/"+annual.length+"명 ("+Math.round(100*paid/annual.length)+"%)":"연납 0명")+" · 월납 "+monthly+"명";
+}
+function financeRanges(today){
+ const [year,month]=today.split("-").map(Number);
+ const end=new Date(Date.UTC(year,month,0)).toISOString().slice(0,10);
+ return [["이번 달",today.slice(0,7)+"-01",end],["올해",year+"-01-01",year+"-12-31"],["전체 기간","",""]];
+}
 async function renderPeople(editId){
  const root=$("module-content");root.replaceChildren();const people=await peopleList();
  const organization=selectedOrg;
@@ -2496,7 +2521,7 @@ async function renderPeople(editId){
   f.addEventListener("submit",async e=>{e.preventDefault();if(selectedOrg?.id!==organization.id||(!p&&!canManageOrg(selectedOrg)))return;const b=f.querySelector('[type="submit"]');setBusy(b,true,"저장 중…");try{const data={organization_id:selectedOrg.id,full_name:$("p-name").value.trim(),phone:$("p-phone").value.trim()||null,member_grade:$("p-grade").value,graduation_cohort:$("p-cohort").value?Number($("p-cohort").value):null,payment_plan:$("p-plan").value,is_active:true,updated_at:new Date().toISOString()};if(!data.full_name)throw new Error("이름을 입력해 주세요.");const q=p?await supabase.from("organization_people").update(data).eq("organization_id",selectedOrg.id).eq("id",p.id):await supabase.from("organization_people").insert(data);if(q.error)throw q.error;toast(p?"회원 정보 수정 완료":"회원 등록 완료");await renderPeople();}catch(err){moduleMsg(err.message);}finally{setBusy(b,false);}});
   (registrationPanel||root).append(f);
  }
- const search=el("input");search.className="module-search";search.type="search";search.placeholder="이름 또는 전화번호 검색";search.setAttribute("aria-label","회원 이름 또는 전화번호 검색");const host=el("div");const matchCount=el("small","","muted");matchCount.setAttribute("role","status");root.append(search,matchCount);
+ const search=el("input");search.className="module-search";search.type="search";search.placeholder="이름 또는 전화번호 검색";search.setAttribute("aria-label","회원 이름 또는 전화번호 검색");const host=el("div");const matchCount=el("strong");matchCount.style.cssText="display:block;margin-top:6px;font-size:16px";matchCount.setAttribute("role","status");root.append(search,matchCount);
  const tools=el("div",null,"module-tools");
  const memberHeaders=["졸업기수","이름","전화번호","회원등급","회비방식"];
  const memberRows=people.map(p=>[p.graduation_cohort??"",p.full_name,p.phone||"",p.member_grade,p.payment_plan,
@@ -2579,6 +2604,7 @@ async function renderPeople(editId){
    finally{setBusy(pick,false);fileInput.value="";}
   });
  }
+ compactFileActions(tools,"명단 다운로드");
  root.append(tools);
  if(registrationPanel)root.append(registrationPanel);
  root.append(host);
@@ -2797,7 +2823,14 @@ async function renderDues(){
    }),
    act("회비 납부 현황 CSV 다운로드","button-ghost",()=>downloadCsv(duesFilename+".csv",duesHeaders,exportRows))
   );
-  host.append(navigation,actions,duesSearch.box,panel);
+  compactFileActions(actions,"회비 다운로드");
+  const totals=el("div");
+  totals.style.cssText="background:#eef5ff;color:#183453;font-weight:700;padding:10px 12px;border-radius:12px;margin:6px 0";
+  totals.setAttribute("role","status");
+  const refreshTotals=()=>{totals.textContent=annualDuesStats(members)+(pendingChanges.size?" · 저장 전":"");};
+  panel.addEventListener("change",refreshTotals);
+  refreshTotals();
+  host.append(totals,navigation,actions,duesSearch.box,panel);
   status.textContent=year+"년 회비 현황";
  }
  yearInput.addEventListener("change",()=>{
@@ -2939,7 +2972,19 @@ async function renderFinance(selectedPeriod={}){
   });
   if(!openModuleDialog(dialog,replaceDialog))dialog.remove();
  }
- root.append(filterPanel,tableHost,exportPanel);
+ const shortcuts=el("div");
+ shortcuts.style.cssText="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:8px 0";
+ const ranges=financeRanges(today).map(([title,start,end])=>{
+  const button=act(title,"button-ghost",()=>{
+   $("finance-from").value=start;$("finance-to").value=end;
+   filterPanel.open=false;
+   apply.click();
+  });
+  button.style.cssText="padding:6px 2px;min-height:44px;font-size:15px";
+  shortcuts.append(button);
+  return {button,start,end};
+ });
+ root.append(shortcuts,filterPanel,tableHost,exportPanel);
  function openTransaction(transaction){
   if(root.querySelector(".finance-transaction-dialog[open]"))return;
   const dialog=el("dialog",null,"dialog finance-entry-dialog finance-transaction-dialog");
@@ -3006,6 +3051,13 @@ async function renderFinance(selectedPeriod={}){
   filtered=items.filter(p=>(!from||p.transaction_date>=from)&&(!to||p.transaction_date<=to));
   const inc=filtered.filter(x=>x.transaction_type==="income").reduce((s,x)=>s+Number(x.amount),0);
   const out=filtered.filter(x=>x.transaction_type==="expense").reduce((s,x)=>s+Number(x.amount),0);
+  filterPanel.querySelector("summary").textContent="기간 변경 · "+((from||to)?(from||"처음")+" ~ "+(to||"마지막"):"전체 기간");
+  for(const {button,start,end} of ranges){
+   const selected=start===from&&end===to;
+   button.setAttribute("aria-pressed",String(selected));
+   button.style.background=selected?"#17243a":"#f3f6fa";
+   button.style.color=selected?"white":"#243752";
+  }
   summary.replaceChildren();
   [["총 수입",money(inc)],["총 지출",money(out)],["순수지",money(inc-out)]].forEach(a=>{const d=el("div");d.append(el("small",a[0]),el("strong",a[1]));summary.append(d);});
   const groups=[
@@ -3784,6 +3836,7 @@ async function renderAttendance(){
    teamSelect.addEventListener("change",()=>{activeTeam=teamSelect.value;updateSummary(true);});
    host.append(teamField);
   }
+  compactFileActions(tools,canSave?"명단 파일 관리":"명단 다운로드");
   host.append(tools,attendanceSearch.box,inputs.length?list:el("p",memberTerms("등록된 회원이 없습니다."),"muted"));
   updateSummary(true);
  }
