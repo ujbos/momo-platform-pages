@@ -26,6 +26,25 @@
 #hub-description:has(input:not(:checked)) + #module-grid.hub-list .module-icon{grid-row:1}
 #recent-clear{min-height:44px;background:white;border:1px solid #dce3ed;border-radius:12px;padding:8px 12px;color:#243752}
 </style>
+<style>
+#dashboard-view .welcome-row{padding:20px 0 12px;flex-direction:row;flex-wrap:wrap;align-items:center;gap:8px}
+#dashboard-view .welcome-row h1{font-size:clamp(23px,5vw,30px);margin:0}
+#dashboard-create-slot:empty,#personal-home[hidden],#home-links [hidden]{display:none!important}
+#dashboard-create-slot .button{padding:10px 12px;min-height:44px}
+#home-links{display:flex;gap:6px;margin-bottom:6px}
+#home-links button{flex:1;min-width:0;padding:8px 2px;background:white;color:#193251;border:1px solid #cbd6e3;border-radius:12px;min-height:48px;cursor:pointer;font:inherit;font-size:16px;font-weight:700}
+#home-links button:is(:hover,:focus-visible){background:#e9f1fb}
+#home-total{color:#285c91}
+#home-unread{display:inline-block;background:#ac3036;color:white;padding:2px 6px;border-radius:18px;font-size:14px}
+#personal-home summary{padding:12px 4px;min-height:44px;font-weight:600;cursor:pointer;color:#36506e}
+#org-grid,#dashboard-notifications,#public-org-directory,#pending-org-list,#empty-state{scroll-margin-top:100px}
+@media(max-width:760px){
+ #auth-view:not([hidden]):not(.hidden){display:flex;flex-direction:column;gap:18px;padding:16px 0}
+ #auth-view .auth-card{order:-1;width:100%;box-sizing:border-box;padding:18px}
+ #auth-view .hero{width:100%;padding:0}
+ #dashboard-view .org-card{min-width:0;overflow-wrap:anywhere}
+}
+</style>
 </head>
 <body>
   <div class="app-shell">
@@ -45,8 +64,7 @@
       <section id="auth-view" class="auth-layout hidden" hidden>
         <div class="hero">
           <h1>모임을 편하게,<br><em>관리는 쉽게.</em></h1>
-          <p>필요한 기능만 골라, 우리 모임에 딱 맞게</p>
-          <p>모모는 출석·회비·일정 등 우리 모임에 필요한 기능을 골라 쓰는 모임앱입니다.</p>
+          <p>출석·회비·일정 등 필요한 기능만 골라 쓰세요.</p>
           <button id="landing-create" class="button button-primary landing-create" type="button">＋ 모임 만들기</button>
           <div class="landing-example" aria-label="모임 화면 예시"><strong>축구 모임 화면 예시</strong><ul><li>일정 · 일요일 정기 운동</li><li>출석 · 참석자 체크</li><li>회비 · 납부 내역 확인</li></ul></div>
         </div>
@@ -68,17 +86,23 @@
       </section>
       <section id="dashboard-view" class="hidden" hidden>
         <div class="welcome-row">
-          <div><h1>나의 모임</h1><p class="muted">참여 중인 모임을 선택하거나 새 모임을 만들어 보세요.</p></div>
+          <div><h1>나의 모임</h1></div>
           <div id="dashboard-create-slot"><button id="new-org-btn" class="button button-primary" type="button">＋ 새 모임 만들기</button></div>
         </div>
-        <div id="personal-home" hidden class="personal-row">
+        <nav id="home-links" aria-label="첫 화면 바로가기">
+          <button type="button" data-home="org-grid">내 모임 <span id="home-total"></span></button>
+          <button type="button" data-home="dashboard-notifications">알림 <span id="home-unread" hidden></span></button>
+          <button type="button" data-home="public-org-directory">모임 찾기</button>
+        </nav>
+        <details id="personal-home" hidden><summary>첫 화면 설정</summary><div class="personal-row">
           <label>먼저 볼 모임 <select id="home-first"></select></label>
           <label>첫 화면 순서 <select id="home-order"><option value="groups">모임 먼저</option><option value="news">알림 먼저</option></select></label>
         </div>
+        </details>
         <div id="org-grid" class="org-grid"></div>
         <div id="pending-org-list" class="pending-org-list" aria-live="polite"></div>
         <div id="empty-state" class="empty-state hidden"><div class="empty-icon">＋</div><h2>아직 등록된 모임이 없습니다</h2><p>첫 모임을 만들면 회원과 관리 기능을 설정할 수 있습니다.</p><div id="empty-create-slot"></div></div>
-        <section id="dashboard-notifications" class="dashboard-notifications hidden" aria-label="통합 알림센터"><div class="dashboard-notifications-head"><h2>🔔 통합 알림센터 <span id="dashboard-notification-count" class="notification-count hidden">0</span></h2><p>참여 중인 모임의 알림입니다. 숫자는 전체 미확인 건수입니다.</p></div>
+        <section id="dashboard-notifications" class="dashboard-notifications hidden" aria-label="통합 알림센터"><div class="dashboard-notifications-head"><h2>🔔 통합 알림센터 <span id="dashboard-notification-count" class="notification-count hidden">0</span></h2><p>숫자는 전체 모임의 안 읽은 알림 수입니다.</p></div>
           <div class="personal-row">
             <select id="news-org" aria-label="알림 모임 선택"></select>
             <select id="news-status" aria-label="읽음 상태"><option value="all">전체 알림</option><option value="unread">안 읽은 알림</option></select>
@@ -137,7 +161,7 @@
           <div id="recent-wrap" hidden><div class="hub-title"><strong>최근 사용</strong><button type="button" id="recent-clear">기록 지우기</button></div><div id="recent-tools" class="personal-row"></div></div>
       </section>
       <section id="public-org-directory" class="public-org-directory" hidden aria-label="공개 모임 찾기">
-        <div class="public-org-heading"><div><h2>모임 찾아보기</h2><p class="muted">공개로 등록된 모임을 검색하고 가입을 신청할 수 있습니다.</p></div></div>
+        <div class="public-org-heading"><div><h2>모임 찾아보기</h2><p class="muted">공개 모임을 찾아 가입을 신청하세요.</p></div></div>
         <form id="public-org-search-form" class="public-org-search">
           <label>모임 이름 검색<input id="public-org-query" type="search" maxlength="80" placeholder="예: 축구, 등산, 동창회"></label>
           <label>활동 지역<input id="public-org-region" type="search" maxlength="80" placeholder="예: 구미, 서울 강남구"></label>
@@ -324,5 +348,33 @@
 <dialog id="education-admin-dialog" style="width:min(720px,94vw);max-height:90dvh;overflow:auto"><div style="display:flex;justify-content:space-between;align-items:center"><h2>교육 관리</h2><button id="education-admin-close" class="button button-ghost" type="button">닫기</button></div><p>관리자 전용 · 학생 개인정보를 안전하게 관리해 주세요.</p><div id="education-admin-tabs" style="display:flex;flex-wrap:wrap;gap:6px"></div><div id="education-admin-content"></div></dialog>
 <dialog id="education-family-dialog" style="width:min(720px,94vw);max-height:90dvh;overflow:auto"><div style="display:flex;justify-content:space-between;align-items:center"><h2>학부모·학생·강사 화면</h2><button id="education-family-close" class="button button-ghost" type="button">닫기</button></div><p class="fine-print">승인된 연결만 자녀 또는 본인의 교육 정보를 볼 수 있습니다.</p><div id="education-family-content"></div></dialog>
 <style>#education-admin-content form{display:grid;gap:12px;margin:12px 0}#education-admin-content label{display:grid;gap:4px}#education-admin-content input,#education-admin-content select{font-size:16px;min-height:44px;width:100%;box-sizing:border-box}#education-admin-content .card{margin:8px 0}#education-admin-content .card p{margin:4px 0}</style>
+<script>(()=>{
+ const get=id=>document.getElementById(id);
+ const links=get("home-links"),grid=get("org-grid"),news=get("dashboard-notifications"),badge=get("dashboard-notification-count"),unread=get("home-unread");
+ function sync(){
+  const count=grid.querySelectorAll(".org-card[data-org]").length;
+  get("home-total").textContent=count?String(count):"";
+  links.querySelector('[data-home="dashboard-notifications"]').hidden=!count||news.classList.contains("hidden");
+  unread.hidden=!count||badge.classList.contains("hidden");
+  unread.textContent=unread.hidden?"":badge.textContent;
+  if(get("personal-home").hidden)get("personal-home").open=false;
+ }
+ const observer=new MutationObserver(sync);
+ observer.observe(grid,{childList:true});
+ observer.observe(news,{attributes:true,attributeFilter:["class"]});
+ observer.observe(badge,{childList:true,attributes:true,attributeFilter:["class"]});
+ observer.observe(get("personal-home"),{attributes:true,attributeFilter:["hidden"]});
+ sync();
+ links.addEventListener("click",event=>{
+  const button=event.target.closest("button[data-home]");
+  if(!button)return;
+  let target=get(button.dataset.home);
+  if(target===grid&&!grid.children.length)target=get("pending-org-list").children.length?get("pending-org-list"):get("empty-state");
+  const focus=target.querySelector(".org-card,#news-org,#public-org-query,#new-org-btn")||target;
+  if(focus===target)target.tabIndex=-1;
+  focus.focus({preventScroll:true});
+  target.scrollIntoView({block:"start"});
+ });
+})();</script>
 </body>
 </html>
