@@ -24,3 +24,42 @@ test('accessibility audit (report only)',async({page},testInfo)=>{
  await testInfo.attach('accessibility.json',{body:JSON.stringify(result.violations,null,2),contentType:'application/json'});
  console.log('Accessibility violations:',result.violations.map(v=>({id:v.id,impact:v.impact,count:v.nodes.length})));
 });
+
+test('release regression suite',async({},testInfo)=>{
+ test.skip(testInfo.project.name!=='desktop','Run node tests once');
+ const {execFileSync}=require('node:child_process');
+ execFileSync(process.execPath,['--test','tests/assistant-actions.test.mjs','tests/stability.test.mjs'],{cwd:require('node:path').resolve(__dirname,'../..')});
+});
+
+test('failed entry offers reload and quick pins stay scoped',async({page})=>{
+ // Isolate the actual shortcut component with fake keys. Never connect a user.
+ const source=require('node:fs').readFileSync(require('node:path').resolve(__dirname,'../../app.js'),'utf8');
+ const start=source.indexOf('function personalStore('),end=source.indexOf('function setupModuleFinder(',start);
+ expect(start).toBeGreaterThan(0);expect(end).toBeGreaterThan(start);
+ const fixture=[
+  'import {recentWithoutPins} from "./modules/reads.mjs?v=1";',
+  'const $=id=>document.getElementById(id),currentUserId="qa",selectedOrg={id:"a"},educationCardKey=k=>k,educationKeys=()=>[],toast=()=>{};',
+  source.split('\n').find(s=>s.startsWith('function el(tag')),
+  source.split('\n').find(s=>s.startsWith('function act(text')),
+  source.slice(start,end),
+  'document.body.replaceChildren($("personal-tools"),$("recent-wrap"),$("module-grid"));',
+  'const card=el("article");card.append(el("h3","모임 출석관리"));$("module-grid").append(card);',
+  'savePersonal("qa","a",{recent:["attendance"]});personalTools(selectedOrg,new Map([["attendance",card]]));'
+ ].join('\n');
+ let failed=true;
+ await page.route('**/*.supabase.co/**',route=>route.abort());
+ await page.route('**/app.js*',route=>failed?route.abort():route.fulfill({contentType:'text/javascript',body:fixture}));
+ await page.goto('/');
+ await expect(page.locator('#startup-retry')).toBeVisible();
+ failed=false;
+ await page.locator('#startup-retry button').click();
+ const pin=page.getByRole('button',{name:'모임 출석관리 즐겨찾기에 고정'});
+ await expect(pin).toBeVisible();
+ expect((await pin.boundingBox()).height).toBeGreaterThanOrEqual(44);
+ await pin.click();
+ await expect(page.locator('#pinned button')).toHaveText('모임 출석관리');
+ await expect(page.locator('#recent-tools button')).toHaveCount(0);
+ await expect(page.locator('#pin-options input')).toBeChecked();
+ expect(await page.evaluate(()=>localStorage.getItem('momo-personal:qa:b'))).toBeNull();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
