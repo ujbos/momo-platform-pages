@@ -67,14 +67,17 @@ function renderOrganizationModuleChoices(type){
  const host=$("org-module-options");if(!host)return;host.replaceChildren();
  const t=organizationTemplates[type]||organizationTemplates.other;
  const base=new Set(t.base),available=Object.keys(moduleInfo);
+ base.add("members");
  if(base.has("schedule"))base.add("polls");
+ const recommended=new Set((t.extra||[]).filter(k=>!base.has(k)&&available.includes(k)));
  const search=el("input");search.type="search";search.className="org-module-search";
  search.placeholder="🔎 관리항목 검색 (예: 회비, 출석, 사진)";search.setAttribute("aria-label","관리항목 검색");
  const summary=el("p","기본 항목은 미리 선택되어 있습니다. 필요한 항목을 검색해 추가하세요.","org-module-selection-summary");
  const groups=el("div",null,"org-module-results");
  const sections=[
   {title:"기본형 관리항목",keys:available.filter(k=>base.has(k))},
-  {title:"추가할 수 있는 관리항목",keys:available.filter(k=>!base.has(k))}
+  {title:"이 모임에 추천하는 기능",keys:[...recommended]},
+  {title:"그 밖의 기능",keys:available.filter(k=>!base.has(k)&&!recommended.has(k))}
  ];
  sections.forEach(group=>{
   const section=el("section",null,"org-module-group");
@@ -87,28 +90,47 @@ function renderOrganizationModuleChoices(type){
    input.addEventListener("change",()=>{organizationModuleChoices.set(key,input.checked);updateSummary();});
    const copy=el("span",null,"org-module-choice-copy");
    copy.append(el("strong",memberTerms(info[1],{organization_type:type})),el("small",memberTerms(info[2],{organization_type:type})));
-   label.append(input,el("span",info[0],"org-module-choice-icon"),copy,el("em",base.has(key)?"기본":"추가"));
+   label.append(input,el("span",info[0],"org-module-choice-icon"),copy,el("em",key==="members"?"필수":base.has(key)?"기본":recommended.has(key)?"추천":"추가"));
    label.dataset.search=((educationModules[key]?"교육 ":"")+key+" "+info[1]+" "+info[2]+" "+memberTerms(info[1]+" "+info[2],{organization_type:type})).toLocaleLowerCase();
    grid.append(label);
   });
   section.append(grid);groups.append(section);
  });
- function updateSummary(){
-  const count=host.querySelectorAll('input[type="checkbox"]:checked').length;
-  summary.textContent=memberTerms("선택한 관리항목 "+count+"개 · 회원관리는 필수 항목입니다.",{organization_type:type});
- }
- search.addEventListener("input",()=>{
-  const term=search.value.trim().toLocaleLowerCase();let visible=0;
-  groups.querySelectorAll(".org-module-choice").forEach(card=>{
-   const match=!term||card.dataset.search.includes(term);
-   card.classList.toggle("search-hidden",!match);if(match)visible++;
-  });
-  groups.querySelectorAll(".org-module-group").forEach(section=>{
-   section.classList.toggle("search-hidden",!section.querySelector(".org-module-choice:not(.search-hidden)"));
-  });
-  summary.textContent=term?(visible+"개 관리항목을 찾았습니다. 선택한 항목은 유지됩니다."):"기본 항목은 미리 선택되어 있습니다. 필요한 항목을 검색해 추가하세요.";
+ const controls=el("div",null,"module-actions");
+ controls.style.cssText="display:flex;flex-wrap:wrap;gap:6px";
+ let selectedOnly=false;
+ const toggle=act("선택만 보기","button-ghost",()=>{selectedOnly=!selectedOnly;groups.scrollTop=0;updateSummary();});
+ const clear=act("검색 지우기","button-ghost",()=>{search.value="";groups.scrollTop=0;updateSummary();search.focus();});
+ const reset=act("기본 구성 복원","button-ghost",()=>{
+  if(!confirm("지금 선택한 기능을 이 모임 종류의 기본 구성으로 되돌릴까요?"))return;
+  organizationModuleChoices.clear();
+  renderOrganizationModuleChoices(type);
+  host.querySelector("input").focus();
  });
- host.append(search,summary,groups);
+ for(const b of [toggle,clear,reset]){b.style.cssText="min-height:44px;font-size:14px;padding:8px;width:auto";controls.append(b);}
+ summary.setAttribute("role","status");
+ const cards=Array.from(groups.querySelectorAll(".org-module-choice"));
+ function updateSummary(){
+  const term=search.value.toLocaleLowerCase().replace(/\s/g,"");
+  let visible=0,count=0;
+  for(const card of cards){
+   const checked=card.querySelector("input").checked;
+   if(checked)count++;
+   const match=(!selectedOnly||checked)&&card.dataset.search.replace(/\s/g,"").includes(term);
+   card.classList.toggle("search-hidden",!match);
+   if(match)visible++;
+  }
+  for(const section of groups.querySelectorAll(".org-module-group")){
+   section.classList.toggle("search-hidden",!section.querySelector(".org-module-choice:not(.search-hidden)"));
+  }
+  toggle.textContent=selectedOnly?"전체 보기":"선택만 보기";
+  toggle.setAttribute("aria-pressed",String(selectedOnly));
+  clear.style.display=search.value?"inline-flex":"none";
+  summary.textContent="선택 "+count+"개 · "+(term||selectedOnly?(visible?"표시 "+visible+"개":"일치하는 기능이 없습니다."):"모임을 만든 뒤에도 변경할 수 있습니다.");
+ }
+ search.addEventListener("input",()=>{groups.scrollTop=0;updateSummary();});
+ search.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.isComposing)e.preventDefault();});
+ host.append(search,controls,summary,groups);
  updateSummary();
 }
 
@@ -324,7 +346,7 @@ async function loadInvitePreview() {
     const title = document.createElement("strong");
     title.textContent = data.organization.name + " 모임 초대";
     const detail = document.createElement("p");
-    detail.textContent = "모모에 로그인하거나 회원가입한 뒤 가입 신청을 완료할 수 있습니다. 관리자가 승인하면 모임에 참여합니다.";
+    detail.textContent = "로그인하면 가입 신청이 자동으로 접수됩니다. 처음이라면 회원가입 후 로그인하세요. 관리자 승인 후 모임에 참여할 수 있습니다.";
     panel.append(title,detail);
   } catch (err) {
     panel.textContent = err.message || "초대 링크를 확인할 수 없습니다.";
@@ -339,6 +361,7 @@ async function processPendingPublicJoin() {
     const detail = data?.error || error.message || "가입 신청에 실패했습니다.";
     if (/이미 가입|이용이 정지|공개 모임이 아닙니다/.test(detail)) sessionStorage.removeItem("momo-public-join-org");
     if ($("auth-message")) message("auth-message", detail);
+    toast("가입 신청 안내 · "+detail);
     return;
   }
   sessionStorage.removeItem("momo-public-join-org");
@@ -419,6 +442,7 @@ async function processPendingInvite() {
   if (error || data?.error) {
     const text = data?.error || error.message || "가입 신청에 실패했습니다.";
     if ($("auth-message")) message("auth-message", text);
+    toast("가입 신청 안내 · "+text);
     if (/만료|사용 횟수|올바르지 않습니다/.test(text)) sessionStorage.removeItem("momo-invite-token");
     return;
   }
@@ -742,11 +766,25 @@ $("membership-link-form").addEventListener("submit", async (e) => {
     if(current())message("membership-link-error",err.message||"초대 링크를 만들지 못했습니다.");
   } finally { if(version===inviteDialogVersion)setBusy(button,false); }
 });
-$("membership-link-copy").addEventListener("click",async()=>{
-  const value=$("membership-link-url").value;
-  try { await navigator.clipboard.writeText(value); toast("초대 링크를 복사했습니다."); }
-  catch { $("membership-link-url").select(); document.execCommand("copy"); toast("초대 링크를 복사했습니다."); }
-});
+async function copyInvitation(includeMessage){
+ const field=$("membership-link-url"),org=selectedOrg,url=field.value;
+ if(!org||!canManageOrg(org)||!url)return;
+ const value=includeMessage?org.name+" 모임에 초대합니다.\n아래 링크에서 로그인하면 가입 신청이 접수됩니다. 관리자 승인 후 참여할 수 있습니다.\n"+url:url;
+ let copied=false;
+ try{await navigator.clipboard.writeText(value);copied=true;}
+ catch{
+  if(selectedOrg?.id!==org.id||field.value!==url||!$("membership-dialog").open)return;
+  const temp=el("textarea");temp.value=value;temp.readOnly=true;
+  temp.style.cssText="position:fixed;top:0;left:0;opacity:0";
+  field.parentElement.append(temp);
+  try{temp.select();copied=document.execCommand("copy")===true;}catch{}finally{temp.remove();}
+ }
+ if(selectedOrg?.id!==org.id||field.value!==url||!$("membership-dialog").open)return;
+ if(!copied){field.focus();field.select();}
+ message("membership-link-error",copied?(includeMessage?"초대 문구와 링크를 복사했습니다.":"초대 링크를 복사했습니다."):"복사하지 못했습니다. 선택된 링크를 길게 눌러 복사해 주세요.",copied);
+}
+$("membership-link-copy").addEventListener("click",()=>copyInvitation(false));
+$("membership-message-copy")?.addEventListener("click",()=>copyInvitation(true));
 $("membership-link-share").addEventListener("click",()=>{
   const url=$("membership-link-url").value;
   if(!selectedOrg||!canManageOrg(selectedOrg)||!url)return;
@@ -3865,7 +3903,7 @@ $("back-btn").addEventListener("click",()=>{showView("dashboard-view");loadDashb
 $("new-org-btn").addEventListener("click",()=>{
  if($("org-dialog").open)return;
  organizationModuleChoices.clear();
- $("org-form").reset();message("org-message","");
+ $("org-form").reset();$("org-description").closest("details")?.removeAttribute("open");message("org-message","");
  const first=document.querySelector('input[name="organization-type"][value="sports"]');if(first)first.checked=true;
  renderOrganizationModuleChoices("sports");openModuleDialog($("org-dialog"));
 });
@@ -3874,6 +3912,7 @@ $("close-dialog").addEventListener("click",()=>closeModuleDialog($("org-dialog")
 $("org-form").addEventListener("submit",async e=>{
  e.preventDefault();const button=$("create-org-submit");
  if(button.disabled)return;
+ if(!$("org-name").value.trim()){message("org-message","모임 이름을 입력해 주세요.");$("org-name").focus();return;}
  setBusy(button,true,"모임 만드는 중…");message("org-message","");
  try{
   const {data:{session}}=await supabase.auth.getSession();if(!session)throw new Error("로그인 후 다시 시도해 주세요.");
