@@ -2447,6 +2447,22 @@ function prepareMemberImport(rows,allPeople,organizationId,firstRow=1){
     });
  return {valid,errors};
 }
+function boardComposer(root,form,title,editing=false,extra=null){
+ const panel=el("details"),heading=el("summary",editing?title+" 수정":title);
+ heading.style.cssText="background:#17243a;color:white;border-radius:12px;min-height:46px;padding:12px 14px;font-size:16px;font-weight:700;cursor:pointer";
+ panel.style.margin="8px 0";
+ panel.open=!!editing;
+ panel.append(heading);
+ if(extra)panel.append(extra);
+ panel.append(form);
+ root.append(panel);
+}
+function boardDate(value){
+ if(!value)return "";
+ const d=new Date(value);
+ if(!Number.isFinite(d.getTime()))return "";
+ return [d.getFullYear(),String(d.getMonth()+1).padStart(2,"0"),String(d.getDate()).padStart(2,"0")].join("-");
+}
 function makeListSearch(label,unit,note){
  const box=el("div"),field=el("input"),result=el("small","","muted");
  field.type="search";field.className="module-search";field.placeholder=label;
@@ -2458,19 +2474,19 @@ function makeListSearch(label,unit,note){
  box.style.margin="10px 0";
  box.append(field,result,reset);
  const normalize=value=>String(value??"").toLowerCase().replace(/[\s,]/g,"");
- let rows=[];
- function apply(){
+ let rows=[],count=0;
+ function apply(appendOnly=false){
   const query=normalize(field.value);
-  let count=0;
-  for(const [row,value] of rows){
+  if(appendOnly!==true)count=0;
+  for(const [row,value] of appendOnly===true?rows.slice(-1):rows){
    if(value.includes(query)){row.style.removeProperty("display");count++;}
    else row.style.setProperty("display","none","important");
   }
-  result.textContent=query?(count?"검색 결과 "+count+unit+" / "+rows.length+unit:"검색 결과 없음")+" · "+note:"";
+  result.textContent=query?(count?"검색 결과 "+count+unit+" / "+rows.length+unit:"검색 결과 없음")+(note?" · "+note:""):note?"":"전체 "+rows.length+unit;
   reset.style.display=query?"inline-flex":"none";
  }
  field.addEventListener("input",apply);
- return {box,set(items){rows=items.map(([node,value])=>[node,normalize(value)]);apply();}};
+ return {box,add(node,value){rows.push([node,normalize(value)]);apply(true);},set(items){rows=items.map(([node,value])=>[node,normalize(value)]);apply();}};
 }
 function compactFileActions(bar,title){
  const files=el("details"),heading=el("summary",title),body=el("div",null,"module-tools");
@@ -5334,7 +5350,7 @@ async function renderSchedules(editId){
    toast(many?dates.length+"개 일정을 등록했습니다.":"일정이 저장되었습니다.");
    if(selectedOrg?.id===organization.id&&activeModule==="schedule")await renderSchedules();
   }catch(err){moduleMsg(err.message);}finally{setBusy(b,false);}});
-  root.append(f);
+  boardComposer(root,f,p?"일정":"일정 등록",p);
  }
  const rows=items.map(p=>{const a=el("div",null,"module-actions");
  const title=el("div",p.title,"schedule-title");
@@ -5342,7 +5358,16 @@ async function renderSchedules(editId){
  if(p.attendance_survey_enabled)title.append(el("small","참석 조사는 투표·설문에서 확인","muted"));
  if(canOperate("schedule","update") || canOperate("schedule","delete")){if(canOperate("schedule","update"))a.append(act("수정","button-ghost",()=>renderSchedules(p.id)));if(canOperate("schedule","delete"))a.append(act("삭제","button-danger",async()=>{if(!confirm("이 일정을 삭제할까요?"))return;const q=await supabase.from("organization_schedules").delete().eq("organization_id",selectedOrg.id).eq("id",p.id);if(q.error)moduleMsg(q.error.message);else{toast("일정이 삭제되었습니다.");renderSchedules();}}));}
  return[moduleDate(p.event_date),p.event_time||"-",title,p.location||"-",p.content||"",a];});
- const table=makeTable(["날짜","시간","일정","장소","내용","관리"],rows);table.querySelectorAll("tbody tr").forEach((tr,index)=>{if(items[index])tr.dataset.notificationTarget=items[index].id;});root.append(table);
+ const table=makeTable(["날짜","시간","일정","장소","내용","관리"],rows);const finder=makeListSearch("일정명·장소·내용·날짜 검색","건");
+ const entries=[];
+ table.querySelectorAll("tbody tr").forEach((tr,index)=>{
+  const p=items[index];if(!p)return;
+  tr.dataset.notificationTarget=p.id;
+  entries.push([tr,[p.title,p.location,p.content,p.event_date,moduleDate(p.event_date),p.event_time].join(" ")]);
+ });
+ finder.set(entries);
+ if(entries.length)root.append(finder.box);
+ root.append(table);
 }
 function openNoticeAcknowledgements(org,notice,root){
  const {dialog,content}=attendanceDialog("중요 공지 확인 현황","notice-acknowledgement-dialog");
@@ -5433,7 +5458,7 @@ async function renderNotices(editId){
    }catch(error){if(current())moduleMsg(error.message);}
    finally{setBusy(button,false);}
   });
-  root.append(form);
+  boardComposer(root,form,p?"공지":"공지 등록",p);
  }
  const confirmed=new Set();
  let confirmationReadError=false;
@@ -5446,6 +5471,8 @@ async function renderNotices(editId){
   }catch{confirmationReadError=true;}
  }
  if(!current())return;
+ const finder=makeListSearch("공지 제목·내용·날짜 검색","건"),entries=[];
+ if(items.length)root.append(finder.box);
  for(const notice of items){
   const card=el("article",null,"notice-card");
   card.dataset.notificationTarget=notice.id;
@@ -5488,8 +5515,10 @@ async function renderNotices(editId){
    else if(current()){toast("공지가 삭제되었습니다.");await renderNotices().catch(error=>moduleMsg(error.message));}
   }));
   if(actions.childElementCount)card.append(actions);
+  entries.push([card,[notice.title,notice.content,boardDate(notice.created_at)].join(" ")]);
   root.append(card);
  }
+ finder.set(entries);
  if(!items.length)root.append(el("p","등록된 공지사항이 없습니다.","muted"));
 }
 async function renderResources(editId){
@@ -5508,11 +5537,14 @@ async function renderResources(editId){
    const q=p?await supabase.from("organization_resources").update(data).eq("organization_id",selectedOrg.id).eq("id",p.id):await supabase.from("organization_resources").insert(data);
    if(q.error)throw q.error;toast("자료가 저장되었습니다.");await renderResources();
   }catch(err){moduleMsg(err.message);}finally{setBusy(b,false);}});
-  root.append(f);
+  boardComposer(root,f,p?"자료":"자료 등록",p);
  }
+ const finder=makeListSearch("자료명·설명·링크 검색","건"),entries=[];
+ if(items.length)root.append(finder.box);
  items.forEach(p=>{const card=el("article",null,"resource-card");card.append(el("strong",p.title));if(p.description)card.append(el("p",p.description));if(p.resource_url){const a=el("a","자료 열기");a.href=safeExternalUrl(p.resource_url)||"#";a.target="_blank";a.rel="noopener noreferrer";card.append(a);}
-  if(canOperate("resources","update") || canOperate("resources","delete")){const actions=el("div",null,"module-actions");if(canOperate("resources","update"))actions.append(act("수정","button-ghost",()=>renderResources(p.id)));if(canOperate("resources","delete"))actions.append(act("삭제","button-danger",async()=>{if(!confirm("이 자료를 삭제할까요?"))return;const q=await supabase.from("organization_resources").delete().eq("organization_id",selectedOrg.id).eq("id",p.id);if(q.error)moduleMsg(q.error.message);else{toast("자료가 삭제되었습니다.");renderResources();}}));card.append(actions);}root.append(card);
+  if(canOperate("resources","update") || canOperate("resources","delete")){const actions=el("div",null,"module-actions");if(canOperate("resources","update"))actions.append(act("수정","button-ghost",()=>renderResources(p.id)));if(canOperate("resources","delete"))actions.append(act("삭제","button-danger",async()=>{if(!confirm("이 자료를 삭제할까요?"))return;const q=await supabase.from("organization_resources").delete().eq("organization_id",selectedOrg.id).eq("id",p.id);if(q.error)moduleMsg(q.error.message);else{toast("자료가 삭제되었습니다.");renderResources();}}));card.append(actions);}entries.push([card,[p.title,p.description,p.resource_url].join(" ")]);root.append(card);
  });
+ finder.set(entries);
  if(!items.length)root.append(el("p","등록된 자료가 없습니다.","muted"));
 }
 async function renderMeals(){
@@ -5553,20 +5585,37 @@ async function renderMeals(){
 }
 async function renderPhotos(){
  const root=$("module-content");root.replaceChildren();
- const note=el("p",memberTerms("회원은 사진을 올리고 본인이 올린 사진을 삭제할 수 있습니다. 사진은 모임별 비공개 저장소에 보관됩니다."),"muted");root.append(note);
- const form=el("form",null,"photo-upload-form"),label=el("label","사진 선택"),input=el("input");input.type="file";input.accept="image/jpeg,image/png,image/webp";input.multiple=true;label.append(input);form.append(label);const caption=makeField("사진 설명(선택)","photo-caption","text","","사진 설명");form.append(caption);const upload=el("button","사진 올리기","button button-primary");upload.type="submit";form.append(upload);root.append(form);
+ const note=el("p",memberTerms("회원은 사진을 올리고 본인이 올린 사진을 삭제할 수 있습니다. 사진은 모임별 비공개 저장소에 보관됩니다."),"muted");
+ const form=el("form",null,"photo-upload-form"),label=el("label","사진 선택"),input=el("input");input.type="file";input.accept="image/jpeg,image/png,image/webp";input.multiple=true;label.append(input);form.append(label);const caption=makeField("사진 설명(선택)","photo-caption","text","","사진 설명");form.append(caption);const upload=el("button","사진 올리기","button button-primary");upload.type="submit";form.append(upload);boardComposer(root,form,"사진 올리기",false,note);
+ const finder=makeListSearch("사진 설명·날짜 검색 (예: 2026-12)","장");
+ root.append(finder.box);
+ let version=0;
  const grid=el("div",null,"photo-grid");root.append(grid);
  async function load(){
+  const request=++version;
   const q=await supabase.from("organization_photos").select("id,storage_path,caption,uploaded_by,created_at").eq("organization_id",selectedOrg.id).order("created_at",{ascending:false});if(q.error)throw q.error;
+  if(request!==version||!grid.isConnected)return;
   grid.replaceChildren();
+  const entries=[];
+  finder.set(entries);
+  finder.box.hidden=true;
+  const loading=el("p","사진을 불러오는 중…","muted");
+  grid.before(loading);
+  try{
   for(const p of q.data||[]){
-   const signed=await supabase.storage.from("momo-photos").createSignedUrl(p.storage_path,3600);if(signed.error){console.warn("사진 URL 생성 실패",signed.error.message);continue;}
+   const signed=await supabase.storage.from("momo-photos").createSignedUrl(p.storage_path,3600);if(request!==version||!grid.isConnected)return;if(signed.error){console.warn("사진 URL 생성 실패",signed.error.message);continue;}
    const card=el("article",null,"photo-card"),img=el("img");img.src=signed.data.signedUrl;img.alt=p.caption||"모임 사진";img.loading="lazy";card.append(img);
    if(p.caption)card.append(el("p",p.caption));card.append(el("small",new Date(p.created_at).toLocaleString("ko-KR")));
    if(p.uploaded_by===currentUserId||canOperate("photos","delete"))card.append(act("삭제","button-danger",async()=>{if(!confirm("이 사진을 삭제할까요?"))return;const del=await supabase.from("organization_photos").delete().eq("organization_id",selectedOrg.id).eq("id",p.id);if(del.error){moduleMsg(del.error.message);return;}const rm=await supabase.storage.from("momo-photos").remove([p.storage_path]);if(rm.error)console.warn("사진 파일 정리 실패",rm.error.message);toast("사진이 삭제되었습니다.");await load();}));
    grid.append(card);
+   entries.push([card,[p.caption,boardDate(p.created_at)].join(" ")]);
+   finder.add(card,entries[entries.length-1][1]);finder.box.hidden=false;
   }
-  if(!grid.children.length)grid.append(el("p","아직 등록된 사진이 없습니다.","muted"));
+  if(!grid.children.length)grid.append(el("p",q.data?.length?"사진을 불러오지 못했습니다. 다시 열어 주세요.":"아직 등록된 사진이 없습니다.","muted"));
+  }finally{
+   loading.remove();
+   if(request===version){finder.set(entries);finder.box.hidden=!entries.length;}
+  }
  }
  form.addEventListener("submit",async e=>{e.preventDefault();const files=[...input.files||[]];if(!files.length)return moduleMsg("사진을 선택해 주세요.");if(files.length>12)return moduleMsg("한 번에 최대 12장까지 올릴 수 있습니다.");setBusy(upload,true,"업로드 중…");moduleMsg("");
   const uploadedPaths=[],savedPaths=[];
