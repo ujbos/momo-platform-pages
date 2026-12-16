@@ -2447,6 +2447,31 @@ function prepareMemberImport(rows,allPeople,organizationId,firstRow=1){
     });
  return {valid,errors};
 }
+function makeListSearch(label,unit,note){
+ const box=el("div"),field=el("input"),result=el("small","","muted");
+ field.type="search";field.className="module-search";field.placeholder=label;
+ field.setAttribute("aria-label",label);
+ field.style.cssText="width:100%;min-width:0;min-height:44px;font-size:16px;box-sizing:border-box";
+ result.setAttribute("role","status");
+ const reset=act("검색 지우기","button-ghost",()=>{field.value="";apply();field.focus();});
+ reset.style.minHeight="44px";
+ box.style.margin="10px 0";
+ box.append(field,result,reset);
+ const normalize=value=>String(value??"").toLowerCase().replace(/[\s,]/g,"");
+ let rows=[];
+ function apply(){
+  const query=normalize(field.value);
+  let count=0;
+  for(const [row,value] of rows){
+   if(value.includes(query)){row.style.removeProperty("display");count++;}
+   else row.style.setProperty("display","none","important");
+  }
+  result.textContent=query?(count?"검색 결과 "+count+unit+" / "+rows.length+unit:"검색 결과 없음")+" · "+note:"";
+  reset.style.display=query?"inline-flex":"none";
+ }
+ field.addEventListener("input",apply);
+ return {box,set(items){rows=items.map(([node,value])=>[node,normalize(value)]);apply();}};
+}
 async function renderPeople(editId){
  const root=$("module-content");root.replaceChildren();const people=await peopleList();
  const organization=selectedOrg;
@@ -2471,7 +2496,7 @@ async function renderPeople(editId){
   f.addEventListener("submit",async e=>{e.preventDefault();if(selectedOrg?.id!==organization.id||(!p&&!canManageOrg(selectedOrg)))return;const b=f.querySelector('[type="submit"]');setBusy(b,true,"저장 중…");try{const data={organization_id:selectedOrg.id,full_name:$("p-name").value.trim(),phone:$("p-phone").value.trim()||null,member_grade:$("p-grade").value,graduation_cohort:$("p-cohort").value?Number($("p-cohort").value):null,payment_plan:$("p-plan").value,is_active:true,updated_at:new Date().toISOString()};if(!data.full_name)throw new Error("이름을 입력해 주세요.");const q=p?await supabase.from("organization_people").update(data).eq("organization_id",selectedOrg.id).eq("id",p.id):await supabase.from("organization_people").insert(data);if(q.error)throw q.error;toast(p?"회원 정보 수정 완료":"회원 등록 완료");await renderPeople();}catch(err){moduleMsg(err.message);}finally{setBusy(b,false);}});
   (registrationPanel||root).append(f);
  }
- const search=el("input");search.className="module-search";search.type="search";search.placeholder="이름 또는 전화번호 검색";search.setAttribute("aria-label","회원 이름 또는 전화번호 검색");const host=el("div");root.append(search);
+ const search=el("input");search.className="module-search";search.type="search";search.placeholder="이름 또는 전화번호 검색";search.setAttribute("aria-label","회원 이름 또는 전화번호 검색");const host=el("div");const matchCount=el("small","","muted");matchCount.setAttribute("role","status");root.append(search,matchCount);
  const tools=el("div",null,"module-tools");
  const memberHeaders=["졸업기수","이름","전화번호","회원등급","회비방식"];
  const memberRows=people.map(p=>[p.graduation_cohort??"",p.full_name,p.phone||"",p.member_grade,p.payment_plan,
@@ -2566,6 +2591,7 @@ async function renderPeople(editId){
    return (rosterName(person)+" "+person.full_name+" "+phone).toLowerCase().includes(term)
      || (searchByPhone && phone.replace(/[\s.()-]/g,"").includes(phoneTerm));
   });
+  matchCount.textContent=(term?"검색 결과 "+matches.length+"명 / ":"")+"전체 "+people.length+"명";
   if(!matches.length){
    host.replaceChildren(el("p",term?"검색 결과가 없습니다.":"등록된 회원이 없습니다.","muted"));
    return;
@@ -2699,6 +2725,8 @@ async function renderDues(){
    ["monthly",{title:"월납 확인",list:el("ul",null,"dues-member-list dues-monthly-list")}],
    ["exempt",{title:"회비 제외",list:el("ul",null,"dues-member-list dues-exempt-list")}]
   ]);
+  const duesNames=new WeakMap();
+  const duesSearch=makeListSearch("회비 명단에서 이름 검색","명","저장 시 다른 회원의 변경 사항도 포함됩니다");
   for(const member of members){
    const {person,dues,controls}=member;
    const payment=el("div",null,"dues-controls");
@@ -2732,6 +2760,7 @@ async function renderDues(){
    const row=el("li",null,"dues-member-row");
    row.append(el("strong",rosterName(person)));
    if(annual||monthly)row.append(payment);
+   duesNames.set(row,rosterName(person));
    groups.get(annual?"annual":monthly?"monthly":"exempt").list.append(row);
   }
   const navigation=el("div",null,"dues-view-switch");
@@ -2743,6 +2772,7 @@ async function renderDues(){
    currentPlan=plan;
    const group=groups.get(plan);
    for(const [key,button] of viewButtons)button.setAttribute("aria-pressed",String(key===plan));
+   duesSearch.set(Array.from(group.list.children,row=>[row,duesNames.get(row)]));
    panel.setAttribute("aria-label",group.title);
    panel.replaceChildren(group.list.children.length?group.list:el("p",memberTerms("해당하는 회원이 없습니다."),"muted"));
   }
@@ -2767,7 +2797,7 @@ async function renderDues(){
    }),
    act("회비 납부 현황 CSV 다운로드","button-ghost",()=>downloadCsv(duesFilename+".csv",duesHeaders,exportRows))
   );
-  host.append(navigation,actions,panel);
+  host.append(navigation,actions,duesSearch.box,panel);
   status.textContent=year+"년 회비 현황";
  }
  yearInput.addEventListener("change",()=>{
@@ -2987,11 +3017,13 @@ async function renderFinance(selectedPeriod={}){
   navigation.setAttribute("aria-label","수입·지출 보기");
   const panel=el("section");
   const buttons=new Map();
+  const transactionSearch=makeListSearch("항목·내용·금액 검색","건","합계와 다운로드는 조회 기간 기준입니다");
   function showType(group){
    activeType=group.key;
    panel.setAttribute("aria-label",group.title+" 거래 목록");
    for(const [key,button] of buttons)button.setAttribute("aria-pressed",String(key===activeType));
    if(!group.rows.length){
+    transactionSearch.set([]);
     panel.replaceChildren(el("p","이 기간에 등록된 "+group.title+"이 없습니다.","muted"));
     return;
    }
@@ -3005,6 +3037,7 @@ async function renderFinance(selectedPeriod={}){
     row.append(button);
     list.append(row);
    }
+   transactionSearch.set(group.rows.map((t,i)=>[list.children[i],[t.category,t.description,t.transaction_date,t.amount,money(t.amount)].join(" ")]));
    panel.replaceChildren(list);
   }
   for(const group of groups){
@@ -3014,7 +3047,7 @@ async function renderFinance(selectedPeriod={}){
    navigation.append(button);
   }
   showType(groups.find(group=>group.key===activeType));
-  tableHost.replaceChildren(navigation,panel);
+  tableHost.replaceChildren(navigation,transactionSearch.box,panel);
   const transactionHeaders=["날짜","구분","항목","금액","내용"];
   const transactionRows=filtered.map(p=>[p.transaction_date,p.transaction_type==="income"?"수입":"지출",p.category,Number(p.amount),p.description||""]);
   const rangeLabel=(from||to)?((from||"시작일 미지정")+" ~ "+(to||"종료일 미지정")):"전체 기간";
@@ -3636,6 +3669,7 @@ async function renderAttendance(){
    row.append(label);
    return {person,checkbox,status,row};
   });
+  const attendanceSearch=makeListSearch("출석 명단에서 이름 검색","명","출석률은 선택한 팀 또는 전체 기준입니다");
   function updateSummary(refreshList=false){
    const visible=inputs.filter(item=>activeTeam==="all"||teamFor(item.person)===(activeTeam==="none"?"":activeTeam.slice(5)));
    const count=visible.filter(item=>item.checkbox.checked).length;
@@ -3643,7 +3677,7 @@ async function renderAttendance(){
    const rate=recorded?Math.round(count/recorded*100):0;
    summary.textContent=(activeTeam==="all"?"전체":activeTeam==="none"?"팀 미지정":activeTeam.slice(5))+" "+visible.length+"명 · 참석 "+count+"명 · 불참 "+(recorded-count)+"명 · 참석률 "+(recorded?rate+"%":"—");
    if(recorded<visible.length)summary.textContent+=" · 미기록 "+(visible.length-recorded)+"명";
-   if(refreshList)list.replaceChildren(...visible.map(item=>item.row));
+   if(refreshList){list.replaceChildren(...visible.map(item=>item.row));attendanceSearch.set(visible.map(item=>[item.row,rosterName(item.person)]));}
   }
   for(const {checkbox,status} of inputs){
    checkbox.addEventListener("change",()=>{
@@ -3750,7 +3784,7 @@ async function renderAttendance(){
    teamSelect.addEventListener("change",()=>{activeTeam=teamSelect.value;updateSummary(true);});
    host.append(teamField);
   }
-  host.append(tools,inputs.length?list:el("p",memberTerms("등록된 회원이 없습니다."),"muted"));
+  host.append(tools,attendanceSearch.box,inputs.length?list:el("p",memberTerms("등록된 회원이 없습니다."),"muted"));
   updateSummary(true);
  }
 
