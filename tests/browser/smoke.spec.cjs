@@ -28,7 +28,7 @@ test('accessibility audit (report only)',async({page},testInfo)=>{
 test('release regression suite',async({},testInfo)=>{
  test.skip(testInfo.project.name!=='desktop','Run node tests once');
  const {execFileSync}=require('node:child_process');
- execFileSync(process.execPath,['--test','tests/assistant-actions.test.mjs','tests/stability.test.mjs'],{cwd:require('node:path').resolve(__dirname,'../..')});
+ execFileSync(process.execPath,['--test','tests/assistant-actions.test.mjs','tests/stability.test.mjs','tests/group-home.test.mjs'],{cwd:require('node:path').resolve(__dirname,'../..')});
 });
 
 test('failed entry offers reload and quick pins stay scoped',async({page})=>{
@@ -62,4 +62,45 @@ test('failed entry offers reload and quick pins stay scoped',async({page})=>{
  await expect(page.locator('#pin-options input')).toBeChecked();
  expect(await page.evaluate(()=>localStorage.getItem('momo-personal:qa:b'))).toBeNull();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+
+test('group home, large type, guidance and navigation',async({page},testInfo)=>{
+ await page.route('**/*.supabase.co/**',r=>r.abort());
+ await page.route('**/app.js*',r=>r.fulfill({contentType:'text/javascript',body:`
+ import {mountHome} from "./modules/group-home.mjs?v=1";
+ const section=document.getElementById("workspace-view");
+ document.body.replaceChildren(section);
+ section.hidden=false;section.className="";
+ const root=document.createElement("section");
+ root.id="group-home";root.tabIndex=-1;
+ const input=document.getElementById("hub-query");
+ section.replaceChildren(root,input);
+ const cards=new Map(["schedule","attendance","dues","notices"].map(k=>[k,{click:()=>root.dataset.open=k}]));
+ const options={root,cards,day:"2026-12-17",admin:false,preferences:{},valid:()=>true,large:false,
+  read:()=>async k=>k==="schedule"?"09:30 친선 경기":"강당 예약 안내",
+  save:v=>root.dataset.guide=String(v.guideSeen),setLarge:v=>document.documentElement.classList.toggle("large-momo",v),
+  back:()=>{},assistant:()=>{},settings:()=>{}};
+ mountHome(options);
+ window.switchHome=()=>mountHome({...options,admin:true,preferences:{guideSeen:true}});
+ `}));
+ await page.goto('/');
+ const root=page.locator('#group-home');
+ await expect(root.locator('.today-cards button')).toHaveCount(4);
+ await root.getByText('09:30 친선 경기').click();
+ await expect(root).toHaveAttribute('data-open','schedule');
+ await expect(root.getByText('내 회비')).toBeVisible();
+ await root.getByText('확인했어요').click();
+ await expect(root).toHaveAttribute('data-guide','true');
+ const toggle=root.getByText('큰 글씨');
+ await toggle.click();await expect(toggle).toHaveAttribute('aria-pressed','true');
+ expect(await root.locator('.today-cards strong').first().evaluate(n=>parseFloat(getComputedStyle(n).fontSize))).toBeGreaterThanOrEqual(19);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ if(testInfo.project.name==='mobile'){
+  await root.getByText('기능 찾기').click();
+  await expect(page.locator('#hub-query')).toBeFocused();
+ }else await expect(root.locator('nav')).toBeHidden();
+ await toggle.click();
+ await page.evaluate(()=>window.switchHome());
+ await expect(root.getByText('회비 현황')).toBeVisible();
+ await expect(root.getByText('확인했어요')).toBeHidden();
 });
