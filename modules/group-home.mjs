@@ -2,14 +2,14 @@ import {withListTimeout} from "./reads.mjs?v=1";
 import {duesPersonal} from "./assistant-actions.mjs?v=3";
 
 const picks={
- sports:["tournament","meals","event_expenses","running","riding","golf"],
- social:["photos","polls","group_orders","event_expenses"],
- alumni:["member_care","subgroups","welcome_guide","photos"],
+ sports:["tournament","meals","event_expenses","running","riding","golf","league","player_stats","gear"],
+ social:["photos","polls","group_orders","event_expenses","trips"],
+ alumni:["member_care","cohorts","officers","subgroups","welcome_guide","photos"],
  religious:["scripture","duty_roster","subgroups","volunteer_hours"],
  school:["class_passes","resources","study","tasks"],
  volunteer:["duty_roster","volunteer_hours","activity_handover"],
- company:["tasks","meetings","activity_handover","resource_booking"],
- other:["schedule","attendance","polls","tasks"]
+ company:["tasks","shifts","suggestions","meetings","activity_handover","resource_booking"],
+ other:["schedule","attendance","polls","tasks","suggestions"]
 };
 export function suggested(type){return picks[type]||picks.other;}
 export function dailyReader(db,org,viewer,admin,day){
