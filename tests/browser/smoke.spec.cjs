@@ -42,7 +42,7 @@ test('failed entry offers reload and quick pins stay scoped',async({page})=>{
   source.split('\n').find(s=>s.startsWith('function el(tag')),
   source.split('\n').find(s=>s.startsWith('function act(text')),
   source.slice(start,end),
-  'document.body.replaceChildren($("personal-tools"),$("recent-wrap"),$("module-grid"));',
+  'document.body.replaceChildren($("personal-tools"),$("pinned"),$("recent-wrap"),$("module-grid"));',
   'const card=el("article");card.append(el("h3","모임 출석관리"));$("module-grid").append(card);',
   'savePersonal("qa","a",{recent:["attendance"]});personalTools(selectedOrg,new Map([["attendance",card]]));'
  ].join('\n');
@@ -221,7 +221,10 @@ test('modules first, separate admin checks',async({page},info)=>{
  const fixture=`
  import {mountHome} from "./modules/group-home.mjs?v=2";
  const $=id=>document.getElementById(id),org={id:'qa',role:'admin'},selectedOrg=org,currentUserId='test';
- const canManageOrg=o=>o.role==='admin',canConfigureModules=canManageOrg,personalStore=()=>({}),savePersonal=()=>{},personalTools=()=>{},moduleCategories={},educationModules={};
+ const canManageOrg=o=>o.role==='admin',canConfigureModules=canManageOrg,moduleCategories={},educationModules={};
+ import {recentWithoutPins} from "./modules/reads.mjs?v=1";
+ const educationCardKey=k=>k,educationKeys=()=>[],toast=()=>{};
+ ${slice('function personalStore(','function setupModuleFinder(')}
  const matchMenu=()=>[],menuListing=()=>[],moduleInfo=Object.fromEntries(Array.from({length:40},(_,i)=>['k'+i,['📅', ['회원관리','출석관리','회비관리','재정관리','공지사항','일정관리'][i]||'모듈 '+i,'설명']]));
  const moduleRegistry=Object.keys(moduleInfo).map(key=>({key,version:'1'})),memberTerms=s=>s,localizedModuleLabel=(s,f)=>s||f,compareModuleVersions=()=>0;
  const visibilitySettings=async()=>{},renderCustomModuleSettings=async()=>[],renderTemplateChoices=()=>{},setupModuleOrder=()=>{},act=(s,c,fn)=>{const b=el('button',s,c);b.onclick=fn;return b;};
@@ -257,7 +260,10 @@ test('modules first, separate admin checks',async({page},info)=>{
  await expect(page.locator('#hub-panel')).toBeHidden();
  await cards.first().click();await expect(page.locator('#workspace-view')).toHaveAttribute('data-open','k0');
  await page.locator('#hub-options').click();await expect(page.locator('#hub-category')).toBeVisible();
+ await page.locator('#pin-edit').click();
+ await page.locator('#pin-options input').first().check();
  await page.locator('#hub-options').click();
+ await expect(page.locator('#pinned button')).toHaveText('회원관리');
  await page.locator('#hub-query').fill('출석');await expect(page.locator('#module-grid article:visible')).toHaveCount(1);
  await page.locator('#hub-reset').click();await page.locator('#hub-add').click();
  const checkbox=page.locator('#builtin-module-settings [data-enabled]').first();
