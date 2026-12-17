@@ -5126,6 +5126,31 @@ $("landing-create").addEventListener("click",()=>{
 for(const type of ["privacy","terms"]){
  $(type+"-open").addEventListener("click",()=>$(type+"-dialog").showModal());
 }
+const betaFeedbackForm=$("beta-feedback-form");
+const betaFeedbackDialog=$("beta-feedback-dialog");
+$("beta-feedback-open").addEventListener("click",()=>{
+ betaFeedbackForm.reset();
+ betaFeedbackForm.hidden=!currentUserId;
+ message("beta-feedback-status",currentUserId?"":"오류 신고와 개선 요청은 로그인 후 보낼 수 있습니다.");
+ betaFeedbackDialog.showModal();
+});
+betaFeedbackForm.addEventListener("submit",async e=>{
+ e.preventDefault();
+ const user=currentUserId,button=$("beta-feedback-submit");
+ const content=$("beta-feedback-message").value.trim();
+ if(!user||button.disabled||content.length<5||content.length>1000)return;
+ setBusy(button,true,"접수 중…");
+ try{
+  const {error}=await withListTimeout(supabase.from("momo_beta_feedback").insert({category:$("beta-feedback-category").value,message:content,app_version:"0.9-prebeta"}));
+  if(error)throw error;
+  if(user===currentUserId&&betaFeedbackDialog.open){
+   betaFeedbackForm.reset();
+   message("beta-feedback-status","의견이 접수되었습니다. 감사합니다.",true);
+  }
+ }catch{
+  if(user===currentUserId&&betaFeedbackDialog.open)message("beta-feedback-status","접수 결과를 확인하지 못했습니다. 내용을 보관한 뒤 다시 시도해 주세요.");
+ }finally{setBusy(button,false);}
+});
 $("withdrawal-open").addEventListener("click",async()=>{
  const user=currentUserId,dialog=$("withdrawal-dialog"),button=$("withdrawal-submit");
  if(!user)return;
@@ -5158,6 +5183,7 @@ $("withdrawal-submit").addEventListener("click",async()=>{
 
 supabase.auth.onAuthStateChange((event,session)=>{
  $("withdrawal-open").hidden=!session;
+ if(!session){betaFeedbackForm.reset();betaFeedbackForm.hidden=true;if(betaFeedbackDialog.open)betaFeedbackDialog.close();}
  if(session){
   setMomoAiVisibility(true);
   if(event==="SIGNED_IN"&&session.user.id!==currentUserId&&!$("auth-submit").disabled)
