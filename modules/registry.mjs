@@ -37,6 +37,19 @@ export const moduleRegistry = [
   { key:"offerings", icon:"🙏", name:"헌금관리", description:"십일조·주일헌금 등 종류별 납입 관리", category:"회비·재정", version:"1.0.0", publisher:"momo_core", entry:"offerings", permissions:["organization.read","sensitive_records.read","sensitive_records.write"], dependencies:["members"], status:"approved", releaseNotes:["최초 등록 버전입니다."] }
 ];
 
+export const clubModules={
+ cohorts:["🎓","기수별 명단","기수별 인원과 회원 찾기","회원·활동"],
+ officers:["🏅","역대 임원진","연도별 직책과 임원 기록","회원·활동"],
+ league:["🏆","리그 순위","시즌별 경기 결과·승점·득실차","스포츠"],
+ player_stats:["⚽","개인 경기 기록","회원별 출전·득점·도움","스포츠"],
+ trips:["🧳","여행 계획","일자별 일정과 공동경비 정산 연결","친목·여행"],
+ gear:["🎒","장비 대여","물품별 재고·대여·반납 이력","운영"],
+ shifts:["🗓️","근무표·휴가","개인별 근무 일정과 휴가 신청·처리","운영"],
+ suggestions:["📮","건의함","비공개 건의와 관리자 답변","운영"]
+};
+for(const [key,[icon,name,description,category]] of Object.entries(clubModules)){
+ moduleRegistry.push({key,icon,name,description,category,version:"1.0.0",publisher:"momo_core",entry:key,permissions:["organization.read"],dependencies:["members"],status:"approved",releaseNotes:["첫 버전"]});
+}
 export const educationModules = {
  edu_students:["🎒","학생관리","학생 명단과 계정 연결 승인",["students"]],
  edu_courses:["🏫","수강관리","수업 시간표, 수강 등록, 정원과 대기자, 수업 출결, 보강",["classes","enrollments","attendance","makeups"]],
