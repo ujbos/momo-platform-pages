@@ -1,3 +1,4 @@
+import {repeatControls,toolsMenu,matchMenu,workIntent,speechText,proposal,summaryTasks,comparison,monthWindow,scheduleDatePlan} from "./modules/ops.mjs?v=1";
 import {mountHome,dailyReader,suggested} from "./modules/group-home.mjs?v=2";
 import {calculateFinanceBalance,duesSnapshot,sumWon,eventSnapshot,summarizeAttendancePeriod} from "./modules/reports.mjs?v=1";
 import {withListTimeout,loadPagedRows,readMessage,recentWithoutPins} from "./modules/reads.mjs?v=1";
@@ -1437,6 +1438,9 @@ function personalTools(org,cards){
 function setupModuleFinder(org,cards){
  personalTools(org,cards);
  const grid=$("module-grid"),search=$("hub-query"),category=$("hub-category"),mode=$("hub-mode"),reset=$("hub-reset"),add=$("hub-add");
+ $("hub-extra")?.remove();
+ const extra=el("div");extra.id="hub-extra";
+ $("hub-result").parentElement.after(extra);
  const groups=new Set(),normalize=s=>s.toLocaleLowerCase().replace(/\s+/g,"");
  const entries=[...cards].map(([key,node])=>{
   const group=moduleCategories[key]||(key.startsWith("custom:")?"직접 만든 항목":"기타");
@@ -1447,9 +1451,23 @@ function setupModuleFinder(org,cards){
  category.replaceChildren(new Option("전체 분류",""),...[...groups].sort().map(g=>new Option(g,g)));
  function update(){
   const term=normalize(search.value);
+  const hits=term?matchMenu(search.value,menuListing()):[];
+  const matches=new Set(hits.map(h=>h.key));
+  extra.replaceChildren();
+  if(term&&!category.value&&canConfigureModules(org)){
+   const off=hits.filter(h=>!cards.has(h.key)&&!educationModules[h.key]);
+   if(off.length){
+    extra.append(el("small","설정에서 확인할 기능","muted"));
+    for(const item of off)extra.append(act(item.label,"button-ghost",()=>{
+     if(selectedOrg?.id!==org.id||!canConfigureModules(selectedOrg))return;
+     $("module-market-search").dataset.jump=moduleInfo[item.key][1];
+     $("module-settings-btn").click();
+    }));
+   }
+  }
   let count=0;
   for(const item of entries){
-   item.node.hidden=!!((category.value&&category.value!==item.group)||!item.search.includes(term));
+   item.node.hidden=!!((category.value&&category.value!==item.group)||(!item.search.includes(term)&&!matches.has(item.node.dataset.moduleKey)));
    if(!item.node.hidden)count++;
   }
   reset.hidden=!term&&!category.value;
@@ -2177,7 +2195,7 @@ async function loadModuleSettings(){
   if(count)count.textContent=visible+"개 기본 모듈 · "+forms+"개 기록 양식";
  };
  if(search&&!search.dataset.bound){search.addEventListener("input",updateFilter);search.dataset.bound="1";}
- if(search)search.value="";updateFilter();
+ if(search){search.value=search.dataset.jump||"";delete search.dataset.jump;}updateFilter();
  if(!$("builtin-module-save")){
   const save=act("모듈 설정 저장","button-primary",async()=>{
    setBusy(save,true,"저장 중…");
@@ -4735,23 +4753,134 @@ function localModuleHelp(q,labels){
  }
  const t=templates.find(t=>[t.name,...t.aliases].some(v=>question.includes(normalize(v))));
  if(t)return {text:t.name+" 양식으로 "+t.description+" 기능을 추가할 수 있습니다.",action:"settings"};
+ const best=$("workspace-view").hidden?null:matchMenu(q,menuListing())[0];
+ if(best&&best.score>=50)return {text:best.label+" 기능을 찾았습니다.",module:best.key};
  return answerHelp(q,moduleRegistry,labels);
 }
-async function prepareAssistantWork(kind,question){
+const aiForms=new WeakMap();
+function aiRecord(viewer,org,kind,state,count=1){
+ if(!viewer||!org)return;
+ const key="momo-work-v1:"+viewer+":"+org;
+ try{
+  const items=JSON.parse(sessionStorage.getItem(key)||"[]");
+  if(!kind)return Array.isArray(items)?items:[];
+  sessionStorage.setItem(key,JSON.stringify([{kind,state,count,time:new Date().toLocaleString("ko-KR")},...(Array.isArray(items)?items:[])].slice(0,30)));
+ }catch{if(!kind)return [];toast("이 브라우저에서는 작업 이력을 남길 수 없습니다.");}
+}
+function approveAi(form,title,count=1){
+ const meta=aiForms.get(form);
+ if(!meta)return true;
+ if(meta.viewer!==currentUserId||meta.org!==selectedOrg?.id||!form.isConnected||!$("module-dialog").open)return false;
+ const ok=confirm(selectedOrg.name+" · "+meta.kind+" "+count+"건\n"+title+"\n등록 화면의 최종 내용을 확인하고 저장할까요?");
+ aiRecord(meta.viewer,meta.org,meta.kind,ok?"승인":"취소",count);
+ meta.count=count;
+ return ok;
+}
+function finishAi(form,success){
+ const m=aiForms.get(form);
+ if(m)aiRecord(m.viewer,m.org,m.kind,success?"등록 완료":"저장 확인 필요",m.count);
+}
+async function collectOps(org,day,handoff,valid){
+ const sections=[];
+ const pages=(table,columns,build)=>loadPagedRows(()=>{
+  if(!valid())throw Error();
+  return build(supabase.from(table).select(columns).eq("organization_id",org.id)).order("id");
+ });
+ const [start]=monthWindow(day);
+ for(const [key,table,label] of [["schedule","organization_schedules","일정"],["attendance","attendance_events","출석 행사"]]){
+  if(!workspaceHas(key)||handoff&&key==="attendance")continue;
+  try{
+   if(handoff){
+    const {data,error}=await withListTimeout(supabase.from(table).select("event_date,title").eq("organization_id",org.id).gte("event_date",day).order("event_date").order("event_time").order("id").limit(10));
+    if(error)throw error;
+    sections.push("오늘부터 예정된 일정 (최대 10건)\n"+(data.map(r=>r.event_date+" · "+r.title).join("\n")||"예정된 일정 없음"));
+   }else{
+    const rows=await pages(table,"id,event_date",q=>q.gte("event_date",start).lte("event_date",day));
+    sections.push(comparison(label,rows,"event_date",day));
+   }
+  }catch{sections.push(label+" 조회 실패");}
+ }
+ if(workspaceHas("tasks")){
+  try{
+   const rows=await pages("organization_tasks","id,title,due_date,assignee_user_id,completed",q=>q.eq("completed",false).order("due_date",{nullsFirst:false}));
+   sections.push("현재 할 일 · "+summaryTasks(rows,day)+(handoff?"\n"+rows.slice(0,20).map(r=>(r.due_date||"마감 미정")+" · "+r.title+" · "+(r.assignee_user_id?accountNickname(r.assignee_user_id,"담당자 지정"):"담당자 없음")).join("\n")+(rows.length>20?"\n나머지 "+(rows.length-20)+"건은 할 일 화면에서 확인하세요.":""):""));
+  }catch{sections.push("할 일 조회 실패");}
+ }
+ return sections;
+}
+function menuListing(){
+ const cards=momoAiModuleCards();
+ const all=moduleRegistry.map(m=>({key:m.key,label:cards[m.key]?.querySelector("h3")?.textContent||m.name,description:[m.name,m.description,m.category].join(" ")}));
+ for(const [key,node] of Object.entries(cards))if(key.startsWith("custom:"))all.push({key,label:node.querySelector("h3").textContent,description:node.dataset.aliases||""});
+ return all;
+}
+function extendedWork(kind,context){
+ const {org,viewer,status,content,current,fields,question,source}=context;
+ if(kind==="history"){
+  const render=()=>{
+   list.replaceChildren();
+   const rows=aiRecord(viewer,org.id);
+   if(!rows.length)list.append(el("p","이 탭에 저장된 이력이 없습니다."));
+   for(const row of rows)list.append(el("p",row.time+" · "+row.kind+" "+row.count+"건 · "+row.state));
+  };
+  const list=el("div");
+  content.append(el("p","현재 탭에서 이 모임의 최근 30건만 표시합니다. 제목과 본문은 남기지 않습니다."),list,act("이력 지우기","button-ghost",()=>{
+   if(!current()||!confirm("이 탭의 작업 이력을 지울까요?"))return;
+   try{sessionStorage.removeItem("momo-work-v1:"+viewer+":"+org.id);render();}catch{status.textContent="이력 삭제 실패";}
+  }),status);
+  render();return;
+ }
+ if(kind==="proposal"){
+  const input=el("textarea");input.rows=6;input.setAttribute("aria-label","제안 JSON");
+  const sample=JSON.stringify({version:1,kind:"task",title:"행사 장소 확인",date:koreaDay()});
+  const template="다음 형식으로 JSON 한 개만 작성하세요. kind는 task(할 일) 또는 schedule(일정), date는 YYYY-MM-DD입니다. 다른 필드는 넣지 마세요. 예시 "+sample;
+  content.append(el("p","외부 AI에 아래 형식을 알려주고 받은 JSON을 붙여 넣으세요. 모임 정보는 전송되지 않습니다."),el("p",sample),
+   act("요청 형식 복사","button-ghost",async()=>{try{await navigator.clipboard.writeText(template);status.textContent="형식을 복사했습니다.";}catch{status.textContent=template;}}),
+   input,act("제안 미리보기","button-primary",async()=>{
+    if(!current())return;
+    let data;
+    try{data=proposal(input.value);}catch{status.textContent="형식이나 날짜를 확인하세요. 일정·할 일 제안만 허용됩니다.";return;}
+    await prepareAssistantWork(data.kind,"","외부 제안",data);
+   }),status);
+  return;
+ }
+ const title=makeField("할 일","work-title","text",fields.title),date=makeField("첫 마감일","work-date","date",fields.date);
+ title.querySelector("input").maxLength=120;
+ content.append(title,date,el("p","반복 주기와 종료일, 담당자는 다음 등록 화면에서 선택하세요."),status);
+ if(!canManageOrg(org)||!workspaceHas("tasks")){status.textContent="할 일 기능을 사용하는 소유자·관리자만 등록할 수 있습니다.";return;}
+ content.append(act("할 일 등록 화면 열기","button-primary",async()=>{
+  if(!current()||$("module-dialog").open)return;
+  const name=title.querySelector("input").value.trim(),day=date.querySelector("input").value;
+  if(!name){status.textContent="할 일을 입력하세요.";return;}
+  await openModule("tasks");
+  if(!current()||activeModule!=="tasks"||!$("module-dialog").open)return;
+  const f=$("task-editor-form");if(!f){status.textContent="등록 권한을 확인하세요.";return;}
+  $("task-title").value=name;$("task-deadline").value=day;
+  $("task-repeat").value=repeatFromText(question);$("task-repeat").dispatchEvent(new Event("change"));
+  aiForms.set(f,{viewer,org:org.id,kind:source+" · 할 일"});
+  const panel=f.closest("details");if(panel)panel.open=true;
+  f.scrollIntoView({block:"nearest"});moduleMsg("내용을 검토하고 등록을 눌러 주세요.",true);
+ }));
+}
+function repeatFromText(q){return /격주|2주마다/.test(q)?"biweekly":/매주/.test(q)?"weekly":/매월/.test(q)?"monthly":"once";}
+async function prepareAssistantWork(kind,question,source="도우미",provided=null){
+ const reportMode=kind==="report"||kind==="handoff";
  const org=selectedOrg,viewer=currentUserId;
  if(!org||!viewer||$("workspace-view").hidden){momoAiStatus("먼저 나의 모임에서 모임을 선택해 주세요.");return;}
- if(kind==="report"&&!canManageOrg(org)){momoAiStatus("월간 운영보고서는 소유자와 관리자만 조회할 수 있습니다.");return;}
- const {dialog,content}=attendanceDialog(draftKinds[kind],"assistant-work");
+ if(reportMode&&!canManageOrg(org)){momoAiStatus("운영보고서와 인수인계는 소유자와 관리자만 조회할 수 있습니다.");return;}
+ const {dialog,content}=attendanceDialog(draftKinds[kind]||toolsMenu[kind],"assistant-work");
  const current=()=>dialog.open&&viewer===currentUserId&&selectedOrg?.id===org.id&&!$("workspace-view").hidden;
  const allowed=key=>workspaceHas(key)&&(key==="tasks"?canManageOrg(org):canOperate(key,"create"));
  document.body.append(dialog);
  if(!openModuleDialog(dialog)){dialog.remove();return;}
  setMomoAiPanel(false);
  const status=el("p",null,"message");status.setAttribute("role","status");
- const output=el("textarea");output.rows=kind==="report"?13:7;
+ const output=el("textarea");output.rows=reportMode?13:7;
  output.setAttribute("aria-label","검토할 내용");
  const actions=el("div",null,"module-actions");
- content.append(el("strong",org.name),el("small",kind==="report"?"관리자용 · 저장이나 공유 전에 수치를 확인하세요.":"초안은 이 창을 닫으면 사라집니다. 실제 저장은 등록 화면에서 진행하세요.","muted"));
+ content.append(el("strong",org.name),el("small",reportMode?"관리자용 · 저장이나 공유 전에 수치를 확인하세요.":"초안은 이 창을 닫으면 사라집니다. 실제 저장은 등록 화면에서 진행하세요.","muted"));
+ const fields=provided?{...provided,time:"",place:""}:draftFields(speechText(question),koreaDay());
+ if(["task","proposal","history"].includes(kind))return extendedWork(kind,{org,viewer,status,content,current,fields,question,source});
  function tools(){
   actions.append(act("복사","button-ghost",async()=>{
    try{await navigator.clipboard.writeText(output.value);status.textContent="복사했습니다.";}
@@ -4760,30 +4889,38 @@ async function prepareAssistantWork(kind,question){
   actions.append(act("텍스트 저장","button-ghost",()=>{
    if(!current())return;
    const url=URL.createObjectURL(new Blob(["\ufeff",output.value],{type:"text/plain;charset=utf-8"}));
-   const link=el("a");link.href=url;link.download="모모_"+draftKinds[kind]+"_"+koreaDay()+".txt";
+   const link=el("a");link.href=url;link.download="모모_"+(draftKinds[kind]||toolsMenu[kind])+"_"+koreaDay()+".txt";
    content.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),3000);
   }));
  }
- if(kind==="report"){
+ if(reportMode){
   content.append(status);
   status.textContent="이 모임의 운영 기록을 확인하고 있습니다…";
   const membership=await withListTimeout(supabase.from("organization_memberships").select("role").eq("organization_id",org.id).eq("user_id",viewer).eq("status","active").maybeSingle()).catch(()=>null);
   if(!current())return;
   if(!membership?.data||!canManageOrg(membership.data)){status.textContent="관리자 권한을 확인하지 못했습니다.";return;}
+  const day=koreaDay();
+  const ops=await collectOps(org,day,kind==="handoff",current);
+  if(!current())return;
+  if(kind==="handoff"){
+   output.value=[org.name+" 운영 인수인계 · "+day,...ops,"추가 전달 사항\n"].join("\n\n");
+   status.textContent=ops.length?"담당자와 일정을 확인하고 필요한 내용을 보충하세요.":"일정과 할 일 모듈이 꺼져 있습니다.";
+   tools();content.append(output,actions);return;
+  }
   const ids=["members.count","attendance.month","dues.summary","finance.month"];
   const specs=ids.map(id=>resolveAction({id,version:1})).filter(s=>s&&workspaceHas(s.module));
-  if(!specs.length){status.textContent="사용 중인 회원·출석·회비·재정 기능이 없습니다.";return;}
+  if(!specs.length&&!ops.length){status.textContent="사용 중인 회원·출석·회비·재정 기능이 없습니다.";return;}
   const sections=await Promise.all(specs.map(async spec=>{
    const result=await withListTimeout(assistantReport(spec,org,viewer,current)).catch(()=>null);
    const label={"members":"회원","attendance":"출석","dues":"회비","finance":"재정"}[spec.module];
    return "【"+label+"】\n"+(result?.module===spec.module?result.text.slice(org.name.length+3):"조회하지 못했습니다. 해당 관리 화면을 확인하세요.");
   }));
   if(!current())return;
-  output.value=reportText(org.name,koreaDay(),sections);
+  output.value=reportText(org.name,day,[...sections,...ops]);
   status.textContent="사용 중인 항목만 표시합니다. 이 창에서 수정해도 원본 기록은 바뀌지 않습니다.";
   tools();content.append(output,actions);return;
  }
- const fields=draftFields(question,koreaDay());
+
  const nodes={};
  const fieldBox=el("div");
  for(const [key,label,type] of [["title","행사명","text"],["date","날짜","date"],["time","시간","time"],["place","장소","text"]]){
@@ -4834,6 +4971,10 @@ async function prepareAssistantWork(kind,question){
    const node=form.querySelector("#"+id);
    if(node){node.value=value;node.dispatchEvent(new Event("input",{bubbles:true}));}
   }
+  aiForms.set(form,{viewer,org:org.id,kind:source+" · "+draftKinds[kind]});
+  if(target==="schedule"&&$("s-repeat")){
+   $("s-repeat").value=repeatFromText(question);$("s-repeat").dispatchEvent(new Event("input"));
+  }
   const panel=form.closest("details");if(panel)panel.open=true;
   form.scrollIntoView({block:"start"});
   moduleMsg("초안을 불러왔습니다. 내용을 확인하고 등록을 눌러 주세요.",true);
@@ -4870,10 +5011,10 @@ async function prepareAssistantWork(kind,question){
 
 async function momoAiSubmit(question,fromVoice=false){
  const q=question.trim();if(!q)return;
- const work=draftKind(q);
+ const work=workIntent(q)||draftKind(q);
  if(work){
   assistantGeneration++;momoAiAddMessage(q,"user");momoAiStatus("");
-  try{await prepareAssistantWork(work,q);}catch{momoAiStatus("업무 준비 화면을 열지 못했습니다. 다시 시도하세요.");}
+  try{await prepareAssistantWork(work,q,fromVoice?"음성":"도우미");}catch{momoAiStatus("업무 준비 화면을 열지 못했습니다. 다시 시도하세요.");}
   return;
  }
  const viewer=currentUserId,org=selectedOrg,workspace=!$("workspace-view").hidden;
@@ -4902,7 +5043,7 @@ const quickReport=el("select");
 quickReport.setAttribute("aria-label","모임 현황 조회");
 quickReport.append(new Option("업무 준비·조회 선택",""));
 const workGroup=el("optgroup");workGroup.label="업무 준비";
-for(const label of Object.values(draftKinds))workGroup.append(new Option(label,label));
+for(const label of Object.values({...draftKinds,...toolsMenu}))workGroup.append(new Option(label,label));
 quickReport.append(workGroup);
 for(const [name,keys] of [["회원·출석",["members","attendance"]],["회비·재정",["dues","finance"]],["일정·알림",["schedule",undefined]]]){
  const group=el("optgroup");group.label=name;
@@ -5617,7 +5758,7 @@ async function renderTasks(filter="open",editId=null){
  const root=$("module-content");
  const org=selectedOrg;
  const userId=currentUserId;
- const current=()=>selectedOrg?.id===org.id&&activeModule==="tasks"&&$("module-dialog").open;
+ const current=()=>currentUserId===userId&&selectedOrg?.id===org.id&&activeModule==="tasks"&&$("module-dialog").open;
  const manager=canManageOrg(org);
  root.replaceChildren();
  const [items,schedules,memberResult]=await Promise.all([
@@ -5672,6 +5813,8 @@ async function renderTasks(filter="open",editId=null){
   const schedule=makeSelect("연결할 일정 (선택)","task-schedule",
    [["","일정 연결 없음"],...schedules.map(item=>[item.id,item.event_date+" · "+item.title])],t?.schedule_id||"");
   form.prepend(title,deadline,assignee,schedule);
+  const plan=t?null:repeatControls(form,deadline.querySelector("input"));
+  if(!t)form.append(form.querySelector('[type="submit"]'));
   if(!memberResult)form.prepend(el("p",memberTerms("회원 목록을 불러오지 못했습니다. 담당자를 비워 두면 자원 신청을 받을 수 있습니다."),"muted"));
   if(t)form.append(act("취소","button-ghost",()=>renderTasks(filter)));
   form.addEventListener("submit",async event=>{
@@ -5693,9 +5836,18 @@ async function renderTasks(filter="open",editId=null){
    setBusy(button,true,"등록 중…");
    moduleMsg("");
    try{
-    const result=await supabase.from("organization_tasks").insert({...values,organization_id:org.id,created_by:userId});
+    const dates=plan();
+    const repeated=dates.length>1;
+    if(repeated&&items.some(x=>x.title===name&&dates.includes(x.due_date)&&x.assignee_user_id===values.assignee_user_id)){
+     moduleMsg("같은 제목·담당자·마감일의 할 일이 있습니다. 반복 기간을 확인하세요.");return;
+    }
+    const detail=name+(repeated?" · "+dates[0]+" ~ "+dates.at(-1):"");
+    if(repeated&&!aiForms.has(form)&&!confirm(detail+"\n할 일 "+dates.length+"건을 한 번에 등록할까요?"))return;
+    if(!approveAi(form,detail,dates.length))return;
+    const result=await supabase.from("organization_tasks").insert(dates.map(due_date=>({...values,due_date,organization_id:org.id,created_by:userId})));
+    finishAi(form,!result.error);
     if(result.error)throw result.error;
-    toast("할 일을 등록했습니다.");
+    toast(repeated?"할 일 "+dates.length+"건을 등록했습니다.":"할 일을 등록했습니다.");
     if(current())await renderTasks(filter==="done"||filter==="mine"?"open":filter);
    }catch(error){if(current())moduleMsg(error.message);}
    finally{setBusy(button,false);}
@@ -6183,28 +6335,6 @@ function openPoll(poll,root,org,canManage){
  load().then(()=>{if(current())status.textContent="";}).catch(error=>{if(current())status.textContent=error.message;});
 }
 
-function scheduleDatePlan(start,repeat,end){
- if(!start)throw new Error("첫 일정 날짜를 입력해 주세요.");
- if(repeat==="once")return [start];
- if(!end||end<start)throw new Error("반복 종료일을 첫 일정 날짜와 같거나 이후로 선택해 주세요.");
- const [year,month,day]=start.split("-").map(Number);
- const dates=[];
- for(let index=0;index<=52;index++){
-  let next;
-  if(repeat==="monthly"){
-   const lastDay=new Date(Date.UTC(year,month+index,0)).getUTCDate();
-   next=new Date(Date.UTC(year,month-1+index,Math.min(day,lastDay)));
-  }else{
-   next=new Date(Date.UTC(year,month-1,day+index*(repeat==="biweekly"?14:7)));
-  }
-  const value=next.toISOString().slice(0,10);
-  if(value>end)return dates;
-  if(index===52)throw new Error("한 번에 최대 52개 일정을 등록할 수 있습니다. 반복 종료일을 앞당겨 주세요.");
-  dates.push(value);
- }
- return dates;
-}
-
 function scheduleDeadlineForDate(firstDate,deadline,eventDate){
  if(!deadline)return null;
  const offset=Date.parse(firstDate)-Date.parse(deadline);
@@ -6303,9 +6433,11 @@ async function renderSchedules(editId){
     ...data,event_date:eventDate,
     attendance_survey_deadline:scheduleDeadlineForDate(data.event_date,data.attendance_survey_deadline,eventDate)
    }));
+   if(!approveAi(f,data.title+" · "+dates[0],dates.length))return;
    const table=supabase.from("organization_schedules");
    const query=p?table.update(records[0]).eq("organization_id",organization.id).eq("id",p.id):table.insert(records);
    const result=await query.select("id,event_date");
+   finishAi(f,!result.error&&result.data?.length===dates.length);
    if(result.error)throw result.error;
    if(result.data.length!==dates.length)throw new Error("일정 저장 결과를 확인하지 못했습니다. 일정 목록을 다시 확인해 주세요.");
    const first=result.data.find(row=>row.event_date===dates[0]);
@@ -6418,10 +6550,12 @@ async function renderNotices(editId){
       !confirm("제목이나 본문을 바꾸면 회원이 변경된 공지를 다시 확인해야 합니다. 수정할까요?"))return;
    setBusy(button,true,"저장 중…");
    try{
+    if(!approveAi(form,data.title))return;
     const table=supabase.from("organization_notices");
     const query=p?table.update(data).eq("organization_id",org.id).eq("id",p.id):
      table.insert({...data,organization_id:org.id,created_by:userId});
     const result=await query.select("id").single();
+    finishAi(form,!result.error);
     if(result.error)throw result.error;
     if(!current())return;
     await sendOrganizationEventNotification("notice",p?"공지사항 수정":"새 공지사항 등록",data.title,result.data.id);
