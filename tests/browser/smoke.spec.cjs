@@ -441,3 +441,38 @@ test('OpenUI finance draft checks access, edit, cancel, then save once',async({p
  await expect(page.locator('#finance-form')).toHaveCount(0);
  expect(await page.evaluate(()=>window.writes.map(x=>x.amount))).toEqual([15000]);
 });
+
+test('education consent, absence approval and makeup reservation on mobile',async({page})=>{
+ await page.setViewportSize({width:360,height:800});
+ await page.route('**/*.supabase.co/**',r=>r.abort());
+ await page.route('**/app.js*',r=>r.fulfill({contentType:'text/javascript',body:`
+ import {mountFlow,proofFields} from './modules/education-flow.mjs?v=1';
+ const host=document.createElement('main'),form=document.createElement('form');
+ document.body.replaceChildren(form,host);
+ window.proof=proofFields(form);
+ const data={today:'2026-12-17',now:'2026-12-17T09:00:00',students:[{id:'e',class_id:'c',weekday:4,title:'미술',full_name:'테스트',staff:true,family:true}],slots:[{id:'s',course:'c',day:'2026-12-18',starts:'13:00',ends:'14:00',remaining:1,capacity:1}],requests:[]};
+ const db={rpc:async(name,{op,p})=>{
+ if(op==='request')data.requests.push({id:'r',enrollment:p.id,day:p.date,state:'pending'});
+ if(op==='approve')Object.assign(data.requests[0],{state:'approved',expires:p.date});
+ if(op==='book')Object.assign(data.requests[0],{state:'booked',slot:p.slot});
+ return {data};
+ }};
+ mountFlow({host,valid:()=>true,db,org:{id:'test'}});
+ `}));
+ await page.goto('/');
+ await expect(page.getByLabel('동의 확인 방법')).toBeVisible();
+ expect(await page.evaluate(()=>window.proof.values())).toBeNull();
+ await page.getByLabel('동의 확인 방법').selectOption('demo');
+ await page.getByLabel('동의 관리번호').fill('TEST-01');
+ await page.getByRole('checkbox').check();
+ expect(await page.evaluate(()=>window.proof.values())).toEqual({mode:'demo',ref:'TEST-01'});
+ const press=async name=>{page.once('dialog',d=>d.accept());await page.getByRole('button',{name,exact:true}).click();};
+ await press('결석 신청');
+ await expect(page.getByText('2026-12-17 · 승인 대기')).toBeVisible();
+ await press('결석 승인');
+ await expect(page.getByText(/잔여 1회 · 예약 0회/)).toBeVisible();
+ await press('보강 예약');
+ await expect(page.getByText('2026-12-17 · 예약 확정')).toBeVisible();
+ await expect(page.getByRole('button',{name:'보강 완료'})).toHaveCount(0);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+});
