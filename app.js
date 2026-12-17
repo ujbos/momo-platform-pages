@@ -1,3 +1,4 @@
+import {mountHome,dailyReader,suggested} from "./modules/group-home.mjs?v=1";
 import {calculateFinanceBalance,duesSnapshot,sumWon,eventSnapshot,summarizeAttendancePeriod} from "./modules/reports.mjs?v=1";
 import {withListTimeout,loadPagedRows,readMessage,recentWithoutPins} from "./modules/reads.mjs?v=1";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -64,14 +65,18 @@ const organizationTemplates = {
  other:{base:["members","notices"],extra:["schedule","attendance","dues","finance","photos","resources","meals","tournament","offerings"]}
 };
 function selectedOrganizationType(){return document.querySelector('input[name="organization-type"]:checked')?.value||"sports";}
-const organizationModuleChoices=new Map();
+const typeSelections=new Map();
 function renderOrganizationModuleChoices(type){
  const host=$("org-module-options");if(!host)return;host.replaceChildren();
+ if(!typeSelections.has(type))typeSelections.set(type,new Map());
+ const organizationModuleChoices=typeSelections.get(type);
  const t=organizationTemplates[type]||organizationTemplates.other;
  const base=new Set(t.base),available=Object.keys(moduleInfo);
  base.add("members");
  if(base.has("schedule"))base.add("polls");
- const recommended=new Set((t.extra||[]).filter(k=>!base.has(k)&&available.includes(k)));
+ const suggestedKeys=suggested(type).filter(key=>available.includes(key));
+ if(["volunteer","company","alumni","religious"].includes(type))base.add(suggestedKeys[0]);
+ const recommended=new Set([...suggestedKeys,...(t.extra||[])].filter(k=>!base.has(k)&&available.includes(k)));
  const search=el("input");search.type="search";search.className="org-module-search";
  search.placeholder="🔎 관리항목 검색 (예: 회비, 출석, 사진)";search.setAttribute("aria-label","관리항목 검색");
  const summary=el("p","기본 항목은 미리 선택되어 있습니다. 필요한 항목을 검색해 추가하세요.","org-module-selection-summary");
@@ -109,7 +114,14 @@ function renderOrganizationModuleChoices(type){
   renderOrganizationModuleChoices(type);
   host.querySelector("input").focus();
  });
- for(const b of [toggle,clear,reset]){b.style.cssText="min-height:44px;font-size:14px;padding:8px;width:auto";controls.append(b);}
+ const bundle=act("추천 기능 함께 선택","button-ghost",()=>{
+  for(const key of suggestedKeys)organizationModuleChoices.set(key,true);
+  renderOrganizationModuleChoices(type);
+  host.querySelector("input").focus();
+  toast("추천 기능을 추가했습니다. 원하지 않는 항목은 체크를 해제하세요.");
+ });
+ bundle.title=suggestedKeys.map(k=>moduleInfo[k][1]).join(" · ");
+ for(const b of [bundle,toggle,clear,reset]){b.style.cssText="min-height:44px;font-size:14px;padding:8px;width:auto";controls.append(b);}
  summary.setAttribute("role","status");
  const cards=Array.from(groups.querySelectorAll(".org-module-choice"));
  function updateSummary(){
@@ -132,11 +144,12 @@ function renderOrganizationModuleChoices(type){
  }
  search.addEventListener("input",()=>{groups.scrollTop=0;updateSummary();});
  search.addEventListener("keydown",e=>{if(e.key==="Enter"&&!e.isComposing)e.preventDefault();});
- host.append(search,controls,summary,groups);
+ host.append(search,controls,el("small","추천 묶음 · "+bundle.title,"muted"),summary,groups);
  updateSummary();
 }
 
 function showView(id) {
+  if(id!=="workspace-view")clearHome();
   resetAssistantContext();
   for(const view of views){
     const section=$(view);
@@ -963,6 +976,7 @@ $("nickname-form").addEventListener("submit",async event=>{
 });
 
 function clearWorkspaceIdentity(){
+ clearHome();
  selectedOrg=null;
  currentUserId=null;
  memberships=[];pendingOrganizations=[];
@@ -1468,6 +1482,38 @@ function setupModuleFinder(org,cards){
  add.onclick=()=>{if(selectedOrg?.id===org.id&&canManageOrg(selectedOrg))$("module-settings-btn").click();};
  update();
 }
+let currentHome=null;
+function clearHome(){
+ currentHome=null;
+ $("group-home")?.remove();
+ document.documentElement.classList.remove("large-momo");
+}
+function setupHome(org,cards){
+ clearHome();
+ const viewer=currentUserId,admin=canManageOrg(org);
+ const root=el("section");root.id="group-home";root.tabIndex=-1;root.setAttribute("aria-label","모임 요약");
+ $("workspace-getting-started").before(root);
+ const valid=()=>root.isConnected&&selectedOrg?.id===org.id&&viewer===currentUserId;
+ const prefs=personalStore(viewer,org.id),large=!!personalStore(viewer,"display").large;
+ document.documentElement.classList.toggle("large-momo",large);
+ const date=koreaDay();
+ const reload=mountHome({root,cards,admin,day:date,preferences:prefs,valid,large,
+  save:values=>savePersonal(viewer,org.id,values),
+  setLarge:on=>{document.documentElement.classList.toggle("large-momo",on);savePersonal(viewer,"display",{large:on});},
+  read:()=>dailyReader(supabase,org.id,viewer,admin,date),
+  back:()=>$("back-btn").click(),assistant:()=>$("momo-ai-toggle").click(),settings:()=>$("module-settings-btn").click()
+ });
+ currentHome={org,cards,date,reload,valid};
+}
+function refreshGroupHome(){
+ const h=currentHome;
+ if(!h?.valid()||$("workspace-view").hidden||document.hidden)return;
+ if(h.date!==koreaDay())setupHome(h.org,h.cards);
+ else h.reload();
+}
+$("module-dialog").addEventListener("close",()=>{if(["attendance","dues","schedule","notices"].includes(activeModule))refreshGroupHome();});
+document.addEventListener("visibilitychange",()=>{if(currentHome?.date!==koreaDay())refreshGroupHome();});
+
 async function renderOrganizationModules(org){
  const [{data:rows,error},{data:customRows,error:customError}]=await Promise.all([
   supabase.from("organization_modules").select("module_key,enabled,settings").eq("organization_id",org.id).order("module_key"),
@@ -1509,6 +1555,7 @@ async function renderOrganizationModules(org){
  });
  grid.replaceChildren(...orderedModuleKeys(cards.keys(),map.get("members")?.settings?.moduleDisplayOrder).map(key=>cards.get(key)));
  setupModuleFinder(org,cards);
+ setupHome(org,cards);
  if(customError){
   const note=el("p","맞춤 항목 · "+readMessage(customError,navigator.onLine),"message");
   const retry=act("항목 다시 불러오기","button-ghost",async()=>{
@@ -1813,6 +1860,7 @@ async function openOrganization(org,{showSetup=false}={}){
  if(pendingJoinAlertTimer)clearInterval(pendingJoinAlertTimer);
  pendingJoinAlertTimer = setInterval(() => {
    if (!document.hidden && selectedOrg?.id === org.id && !$("workspace-view").classList.contains("hidden")) {
+     if(currentHome?.date!==koreaDay())refreshGroupHome();
      refreshPendingJoinAlert(true);
      loadOrganizationNotifications();
    }
@@ -4430,7 +4478,7 @@ async function renderAttendance(){
 $("back-btn").addEventListener("click",()=>{showView("dashboard-view");loadDashboardNotifications();});
 $("new-org-btn").addEventListener("click",()=>{
  if($("org-dialog").open)return;
- organizationModuleChoices.clear();
+ typeSelections.clear();
  $("org-form").reset();$("org-description").closest("details")?.removeAttribute("open");message("org-message","");
  const first=document.querySelector('input[name="organization-type"][value="sports"]');if(first)first.checked=true;
  renderOrganizationModuleChoices("sports");openModuleDialog($("org-dialog"));
