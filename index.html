@@ -8,7 +8,7 @@
   <title>모모 | 모두의 모임</title>
   <link rel="preconnect" href="https://esm.sh" crossorigin>
   <link rel="preconnect" href="https://oxnzwlkcurqrralspvss.supabase.co" crossorigin>
-  <link rel="modulepreload" href="./app.js?v=20261217-prebeta3">
+  <link rel="modulepreload" href="./app.js?v=20261217-prebeta4">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./momo-icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css?v=20261216-mobile">
@@ -220,6 +220,20 @@ dialog.storage-tools{width:min(94vw,560px);max-height:90dvh;overflow:auto;box-si
 .beta-work button{min-height:44px;margin:6px 4px 6px 0;white-space:normal}
 .beta-work :is(small,p){display:block;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55}
 .beta-work article,.beta-work details{border-top:1px solid #ccd7e4}
+</style><style>
+.dialog.assistant-transaction{max-height:92dvh;overflow:auto;width:min(470px,calc(100% - 20px));padding:16px}
+.assistant-transaction #finance-form{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:12px}
+.assistant-transaction #finance-form>*{grid-column:1/-1;min-width:0;margin:0}
+.assistant-transaction #finance-form>label:has(#f-type),.assistant-transaction #finance-form>label:has(#f-category){grid-column:auto}
+.assistant-transaction #finance-form :is(input,select){box-sizing:border-box;width:100%;min-width:0;min-height:44px;font-size:16px}
+.assistant-transaction #finance-form button{min-height:44px}
+.assistant-transaction .message:empty{display:none}
+.transaction-preview{border-radius:14px;padding:14px 16px;background:#163754;color:white;display:grid;gap:5px;overflow-wrap:anywhere}
+.transaction-preview strong{font-size:24px;color:#ffe2a4}
+.transaction-preview small{color:#e6eff9;font-size:14px;line-height:1.5}
+.assistant-transaction #finance-form .money-presets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+.assistant-transaction #finance-form .money-preset{padding:5px 1px;white-space:normal}
+@media(max-width:355px){.assistant-transaction #finance-form>label:has(#f-type),.assistant-transaction #finance-form>label:has(#f-category){grid-column:1/-1}}
 </style></head>
 <body>
   <div class="app-shell">
@@ -543,7 +557,7 @@ dialog.storage-tools{width:min(94vw,560px);max-height:90dvh;overflow:auto;box-si
 <dialog id="module-dialog" class="dialog module-dialog"><div class="dialog-head"><div><h2 id="module-title">모듈</h2></div><button type="button" id="module-close" class="close-btn" aria-label="닫기">×</button></div><p id="module-message" class="message" role="status"></p><div id="module-content"></div></dialog>  <section id="momo-ai" class="momo-ai hidden" aria-label="모모 AI 도우미">
     <button id="momo-ai-toggle" class="momo-ai-toggle" type="button" aria-expanded="false" aria-controls="momo-ai-panel">🤖 AI 도우미</button>
     <div id="momo-ai-panel" class="momo-ai-panel hidden">
-      <div class="momo-ai-head"><div><strong>모모 AI 도우미</strong><small>모임을 선택하고 공지·일정을 준비하거나 현황을 조회하세요</small></div><button id="momo-ai-close" type="button" aria-label="닫기">×</button></div>
+      <div class="momo-ai-head"><div><strong>모모 AI 도우미</strong><small>예시 · 오늘 생수 14,000원 지출 등록해 줘</small></div><button id="momo-ai-close" type="button" aria-label="닫기">×</button></div>
       <div id="momo-ai-shortcuts" class="momo-ai-shortcuts" role="group" aria-label="자주 묻는 질문"></div>
       <div id="momo-ai-messages" class="momo-ai-messages" role="log" aria-label="모모 사용 안내" aria-live="polite"></div>
       <form id="momo-ai-form" class="momo-ai-controls"><input id="momo-ai-input" type="text" placeholder="예: 내일 오후 3시 축구 일정 잡아줘" maxlength="300" aria-label="도우미 질문"><button id="momo-ai-send" type="submit">질문</button></form>
@@ -574,7 +588,7 @@ dialog.storage-tools{width:min(94vw,560px);max-height:90dvh;overflow:auto;box-si
     update();
   }
   </script>
-  <script id="momo-entry" type="module" src="./app.js?v=20261217-prebeta3"></script>
+  <script id="momo-entry" type="module" src="./app.js?v=20261217-prebeta4"></script>
 <script>document.getElementById("show-password").addEventListener("change",function(){document.getElementById("password").type=this.checked?"text":"password";});document.getElementById("auth-form").addEventListener("submit",function(){document.getElementById("show-password").checked=false;document.getElementById("password").type="password";});</script>
 <dialog id="education-admin-dialog" style="width:min(720px,94vw);max-height:90dvh;overflow:auto"><div style="display:flex;justify-content:space-between;align-items:center"><h2>교육 관리</h2><button id="education-admin-close" class="button button-ghost" type="button">닫기</button></div><p>관리자 전용 · 학생 개인정보를 안전하게 관리해 주세요.</p><div id="education-admin-tabs" style="display:flex;flex-wrap:wrap;gap:6px"></div><div id="education-admin-content"></div></dialog>
 <dialog id="education-family-dialog" style="width:min(720px,94vw);max-height:90dvh;overflow:auto"><div style="display:flex;justify-content:space-between;align-items:center"><h2>학부모·학생·강사 화면</h2><button id="education-family-close" class="button button-ghost" type="button">닫기</button></div><p class="fine-print">승인된 연결만 자녀 또는 본인의 교육 정보를 볼 수 있습니다.</p><div id="education-family-content"></div></dialog>

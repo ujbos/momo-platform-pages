@@ -1,0 +1,7 @@
+# Local checks only. No cloud credentials or automatic deployment.
+defaultTabs:
+  - title: MOMO
+  - title: Changes
+    command: git status --short
+  - title: Finance draft tests
+    command: node --test tests/transaction-draft.test.mjs

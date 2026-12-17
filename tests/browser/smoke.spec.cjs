@@ -28,7 +28,7 @@ test('accessibility audit (report only)',async({page},testInfo)=>{
 test('release regression suite',async({},testInfo)=>{
  test.skip(testInfo.project.name!=='desktop','Run node tests once');
  const {execFileSync}=require('node:child_process');
- execFileSync(process.execPath,['--test','tests/assistant-actions.test.mjs','tests/stability.test.mjs','tests/group-home.test.mjs','tests/club.test.mjs','tests/ops.test.mjs','tests/storage.test.mjs'],{cwd:require('node:path').resolve(__dirname,'../..')});
+ execFileSync(process.execPath,['--test','tests/assistant-actions.test.mjs','tests/stability.test.mjs','tests/group-home.test.mjs','tests/club.test.mjs','tests/ops.test.mjs','tests/storage.test.mjs','tests/transaction-draft.test.mjs'],{cwd:require('node:path').resolve(__dirname,'../..')});
 });
 
 test('failed entry offers reload and quick pins stay scoped',async({page})=>{
@@ -390,4 +390,54 @@ test('beta attachments and operator controls with isolated fixtures',async({page
  await expect(page.getByText(/복구 가능 0개/)).toBeVisible();
  await page.getByText('베타 운영자 관리').click();await page.getByText(/접수 · 오류/).click();
  await expect(page.getByText('QA report')).toBeVisible();
+});
+
+test('OpenUI finance draft checks access, edit, cancel, then save once',async({page},info)=>{
+ if(info.project.name==='mobile')await page.setViewportSize({width:360,height:720});
+ const source=require('node:fs').readFileSync(require('node:path').resolve(__dirname,'../../app.js'),'utf8');
+ const slice=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
+ const fixture=[
+ source.split('\n')[0],
+ slice('function el(tag,text,cls)','function moduleMsg('),
+ source.split('\n').find(s=>s.startsWith('function act(text')),
+ slice('function setBusy(button,','function createOrganizationSlug'),
+ slice(' async function openFinanceEntry(',' const shortcuts=el("div");'),
+ slice('async function momoAiSubmit(','const shortcuts=$("momo-ai-shortcuts")'),
+ `
+ const $=id=>document.getElementById(id),root=$("module-content"),organization={id:'qa',name:'테스트 모임'},selectedOrg=organization,currentUserId="q";
+ const active=()=>$("module-dialog").open,workspaceHas=()=>true,canOperate=()=>window.allowed,koreaDay=()=>"2026-12-17",localToday=koreaDay;
+ let assistantGeneration=0;
+ const momoAiStatus=s=>$("momo-ai-status").textContent=s,setMomoAiPanel=()=>{},toast=()=>{},renderFinance=async()=>{};
+ const openModuleDialog=d=>{d.showModal();return true;},closeModuleDialog=d=>d.close();
+ async function openModule(key,draft){if(key!=="finance")throw Error(key);$("module-dialog").showModal();await openFinanceEntry(null,null,draft);}
+ const supabase={from:()=>({select(){return this},eq(){return this},limit:async()=>({data:[]}),insert:async data=>{window.writes.push(data);return {};}})};
+ window.writes=[];window.allowed=false;
+ $("workspace-view").hidden=false;
+ window.ask=()=>momoAiSubmit("오늘 생수 구입비 14,000원 지출 등록해줘",true);
+ `].join('\n');
+ await page.route('**/*.supabase.co/**',r=>r.abort());
+ await page.route('**/app.js*',r=>r.fulfill({contentType:'text/javascript',body:fixture}));
+ await page.goto('/');
+ await page.evaluate(()=>window.ask());
+ await expect(page.locator('#momo-ai-status')).toContainText('권한');
+ await expect(page.locator('#finance-form')).toHaveCount(0);
+ await page.evaluate(()=>{window.allowed=true;return window.ask();});
+ await expect(page.locator('#f-amount')).toHaveValue('14000');
+ await expect(page.locator('#f-desc')).toHaveValue('생수');
+ await expect(page.locator('#f-category')).toHaveValue('소모품구입비');
+ await expect(page.locator('#f-date')).toHaveValue('2026-12-17');
+ await expect(page.locator('#f-type')).toHaveValue('expense');
+ expect(await page.locator('.assistant-transaction').evaluate(n=>n.scrollWidth<=n.clientWidth+1)).toBeTruthy();
+ await page.locator('#finance-form .money-preset').first().click();
+ await expect(page.locator('.transaction-preview')).toContainText('5,000원');
+ await page.locator('#f-amount').fill('15000');
+ const save=page.locator('#finance-form button[type=submit]');
+ let prompt='';
+ page.once('dialog',async d=>{prompt=d.message();await d.dismiss();});await save.click();
+ expect(prompt).toContain('15,000원');
+ expect(await page.evaluate(()=>window.writes.length)).toBe(0);
+ await expect(page.locator('#f-amount')).toHaveValue('15000');
+ page.once('dialog',d=>d.accept());await save.click();
+ await expect(page.locator('#finance-form')).toHaveCount(0);
+ expect(await page.evaluate(()=>window.writes.map(x=>x.amount))).toEqual([15000]);
 });
