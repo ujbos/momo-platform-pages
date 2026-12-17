@@ -8,7 +8,7 @@
   <title>모모 | 모두의 모임</title>
   <link rel="preconnect" href="https://esm.sh" crossorigin>
   <link rel="preconnect" href="https://oxnzwlkcurqrralspvss.supabase.co" crossorigin>
-  <link rel="modulepreload" href="./app.js?v=20261217-club1">
+  <link rel="modulepreload" href="./app.js?v=20261217-ops1">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./momo-icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css?v=20261216-mobile">
@@ -134,6 +134,12 @@ html.large-momo #group-home .welcome-note summary{padding:10px 0}
 .club-panel p{white-space:pre-line;margin:0;line-height:1.55}
 .club-summary{border-radius:14px;background:#eaf3ff;color:#17375c;padding:12px;font-weight:650;overflow-wrap:anywhere}
 .club-summary p+p{border-top:1px solid #cad9e9;padding-top:8px;margin-top:8px}
+</style><style>
+#hub-extra:not(:empty){display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:8px 0}
+#hub-extra button{min-height:44px}
+.task-recurrence{display:grid;gap:8px;border:1px solid #cfdbe8;border-radius:12px;min-width:0;margin:6px 0;padding:12px;grid-column:1/-1}
+.task-recurrence :is(select,input){box-sizing:border-box;min-height:44px;width:100%;font-size:16px}
+.task-recurrence small,.assistant-work p{overflow-wrap:anywhere;line-height:1.55}
 </style></head>
 <body>
   <div class="app-shell">
@@ -240,7 +246,7 @@ html.large-momo #group-home .welcome-note summary{padding:10px 0}
 
         </section>
         <div id="hub-tools">
-          <input id="hub-query" type="search" autocomplete="off" aria-label="사용 중인 관리항목 검색" placeholder="메뉴 검색 (예: 출석, 회비)">
+          <input id="hub-query" type="search" autocomplete="off" aria-label="모임 기능 통합 검색" placeholder="기능 검색 (예: 장비 빌리기)">
           <select id="hub-category" aria-label="관리항목 분류"></select>
           <button type="button" id="hub-mode" aria-pressed="false">목록 보기</button>
         </div>
@@ -428,7 +434,7 @@ html.large-momo #group-home .welcome-note summary{padding:10px 0}
       <div class="momo-ai-head"><div><strong>모모 AI 도우미</strong><small>모임을 선택하고 공지·일정을 준비하거나 현황을 조회하세요</small></div><button id="momo-ai-close" type="button" aria-label="닫기">×</button></div>
       <div id="momo-ai-shortcuts" class="momo-ai-shortcuts" role="group" aria-label="자주 묻는 질문"></div>
       <div id="momo-ai-messages" class="momo-ai-messages" role="log" aria-label="모모 사용 안내" aria-live="polite"></div>
-      <form id="momo-ai-form" class="momo-ai-controls"><input id="momo-ai-input" type="text" placeholder="예: 이번 달 내 출석 알려줘" maxlength="300" aria-label="도우미 질문"><button id="momo-ai-send" type="submit">질문</button></form>
+      <form id="momo-ai-form" class="momo-ai-controls"><input id="momo-ai-input" type="text" placeholder="예: 내일 오후 3시 축구 일정 잡아줘" maxlength="300" aria-label="도우미 질문"><button id="momo-ai-send" type="submit">질문</button></form>
       <button id="momo-ai-mic" class="momo-ai-mic" type="button" aria-pressed="false"><span aria-hidden="true">🎤</span> 말하기</button>
       <p id="momo-ai-status" class="momo-ai-status" role="status"></p>
     </div>
@@ -445,7 +451,7 @@ html.large-momo #group-home .welcome-note summary{padding:10px 0}
     notice.querySelector("button").onclick=()=>location.reload();
   })();
   </script>
-  <script id="momo-entry" type="module" src="./app.js?v=20261217-club1"></script>
+  <script id="momo-entry" type="module" src="./app.js?v=20261217-ops1"></script>
 <script>document.getElementById("show-password").addEventListener("change",function(){document.getElementById("password").type=this.checked?"text":"password";});document.getElementById("auth-form").addEventListener("submit",function(){document.getElementById("show-password").checked=false;document.getElementById("password").type="password";});</script>
 <dialog id="education-admin-dialog" style="width:min(720px,94vw);max-height:90dvh;overflow:auto"><div style="display:flex;justify-content:space-between;align-items:center"><h2>교육 관리</h2><button id="education-admin-close" class="button button-ghost" type="button">닫기</button></div><p>관리자 전용 · 학생 개인정보를 안전하게 관리해 주세요.</p><div id="education-admin-tabs" style="display:flex;flex-wrap:wrap;gap:6px"></div><div id="education-admin-content"></div></dialog>
 <dialog id="education-family-dialog" style="width:min(720px,94vw);max-height:90dvh;overflow:auto"><div style="display:flex;justify-content:space-between;align-items:center"><h2>학부모·학생·강사 화면</h2><button id="education-family-close" class="button button-ghost" type="button">닫기</button></div><p class="fine-print">승인된 연결만 자녀 또는 본인의 교육 정보를 볼 수 있습니다.</p><div id="education-family-content"></div></dialog>
