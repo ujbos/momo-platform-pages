@@ -5128,28 +5128,75 @@ for(const type of ["privacy","terms"]){
 }
 const betaFeedbackForm=$("beta-feedback-form");
 const betaFeedbackDialog=$("beta-feedback-dialog");
+const betaHistory=$("beta-history")||document.createElement("details"),betaList=$("beta-list")||document.createElement("div"),betaMore=$("beta-more")||document.createElement("button");
+let betaEpoch=0,betaRetry=null,betaLimit=10,betaViewer=null;
+function clearBeta(){
+ betaEpoch++;betaViewer=null;betaRetry=null;betaLimit=10;
+ betaHistory.open=false;betaHistory.hidden=true;betaList.replaceChildren();betaMore.hidden=true;
+ betaFeedbackForm.reset();betaFeedbackForm.hidden=true;
+}
+betaFeedbackDialog.addEventListener("close",()=>{if(!betaFeedbackDialog.open)clearBeta();});
 $("beta-feedback-open").addEventListener("click",()=>{
- betaFeedbackForm.reset();
- betaFeedbackForm.hidden=!currentUserId;
+ clearBeta();betaViewer=currentUserId;
+ betaHistory.hidden=betaFeedbackForm.hidden=!currentUserId;
  message("beta-feedback-status",currentUserId?"":"오류 신고와 개선 요청은 로그인 후 보낼 수 있습니다.");
  betaFeedbackDialog.showModal();
 });
+async function betaRead(){
+ const user=betaViewer,epoch=++betaEpoch;
+ const valid=()=>user&&currentUserId===user&&betaFeedbackDialog.open&&betaHistory.open&&epoch===betaEpoch;
+ if(!valid())return;
+ betaList.textContent="불러오는 중…";betaMore.hidden=true;
+ try{
+  const {data,error}=await withListTimeout(supabase.from("momo_beta_feedback")
+   .select("category,message,status,created_at,reply,id").eq("user_id",user)
+   .order("created_at",{ascending:false}).order("id",{ascending:false}).limit(betaLimit+1));
+  if(!valid())return;
+  if(error||!data)throw error;
+  betaList.replaceChildren();
+  if(!data.length)betaList.textContent="보낸 의견이 없습니다.";
+  for(const item of data.slice(0,betaLimit)){
+   const row=document.createElement("article");
+   const add=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;row.append(n);};
+   const status={received:"접수",reviewing:"검토 중",resolved:"처리 완료",closed:"종료"}[item.status]||"확인 중";
+   const category={bug:"오류 신고",suggestion:"개선 요청",accessibility:"사용 불편",other:"기타"}[item.category];
+   add("strong",category+" · "+status);
+   add("small",new Date(item.created_at).toLocaleString("ko-KR"));
+   add("p",item.message);
+   if(item.reply){add("strong","운영자 답변");add("p",item.reply);}
+   betaList.append(row);
+  }
+  betaMore.hidden=data.length<=betaLimit;
+ }catch{if(valid())betaList.textContent="조회하지 못했습니다. 새로고침을 눌러 주세요.";}
+}
+betaHistory.ontoggle=()=>{if(betaHistory.open)betaRead();else betaEpoch++;};
+if($("beta-refresh"))$("beta-refresh").onclick=betaRead;
+betaMore.onclick=()=>{betaLimit+=10;betaRead();};
 betaFeedbackForm.addEventListener("submit",async e=>{
  e.preventDefault();
- const user=currentUserId,button=$("beta-feedback-submit");
- const content=$("beta-feedback-message").value.trim();
- if(!user||button.disabled||content.length<5||content.length>1000)return;
- setBusy(button,true,"접수 중…");
+ const user=currentUserId,button=$("beta-feedback-submit"),field=$("beta-feedback-message"),kind=$("beta-feedback-category");
+ const content=field.value.trim(),category=kind.value;
+ if(!user||user!==betaViewer||button.disabled)return;
+ if(Array.from(content).length<5||content.length>1000)return message("beta-feedback-status","앞뒤 공백을 제외하고 5자 이상 입력해 주세요.");
+ if(!betaRetry||betaRetry.message!==content||betaRetry.category!==category)
+  betaRetry={category,message:content,app_version:"0.9-prebeta",request_id:crypto.randomUUID()};
+ const payload=betaRetry;
+ const valid=()=>user===currentUserId&&betaFeedbackDialog.open&&payload===betaRetry;
+ setBusy(button,true,"접수 중…");field.readOnly=true;kind.disabled=true;
  try{
-  const {error}=await withListTimeout(supabase.from("momo_beta_feedback").insert({category:$("beta-feedback-category").value,message:content,app_version:"0.9-prebeta"}));
-  if(error)throw error;
-  if(user===currentUserId&&betaFeedbackDialog.open){
-   betaFeedbackForm.reset();
-   message("beta-feedback-status","의견이 접수되었습니다. 감사합니다.",true);
+  const {error}=await withListTimeout(supabase.from("momo_beta_feedback").insert(payload));
+  if(error&&error.code==="23505"){
+   const check=await withListTimeout(supabase.from("momo_beta_feedback").select("message,category").eq("user_id",user).eq("request_id",payload.request_id).maybeSingle());
+   if(check.error||check.data?.message!==content||check.data?.category!==category)throw error;
+  }else if(error)throw error;
+  if(valid()){
+   betaFeedbackForm.reset();betaRetry=null;
+   message("beta-feedback-status","의견이 접수되었습니다. 내 의견에서 처리 결과를 확인하세요.",true);
+   if(betaHistory.open)betaRead();
   }
  }catch{
-  if(user===currentUserId&&betaFeedbackDialog.open)message("beta-feedback-status","접수 결과를 확인하지 못했습니다. 내용을 보관한 뒤 다시 시도해 주세요.");
- }finally{setBusy(button,false);}
+  if(valid())message("beta-feedback-status","접수 여부를 내 의견에서 확인한 뒤 다시 시도해 주세요.");
+ }finally{setBusy(button,false);field.readOnly=false;kind.disabled=false;}
 });
 $("withdrawal-open").addEventListener("click",async()=>{
  const user=currentUserId,dialog=$("withdrawal-dialog"),button=$("withdrawal-submit");
@@ -5183,7 +5230,7 @@ $("withdrawal-submit").addEventListener("click",async()=>{
 
 supabase.auth.onAuthStateChange((event,session)=>{
  $("withdrawal-open").hidden=!session;
- if(!session){betaFeedbackForm.reset();betaFeedbackForm.hidden=true;if(betaFeedbackDialog.open)betaFeedbackDialog.close();}
+ if(!session||(betaViewer&&session.user.id!==betaViewer)){clearBeta();if(betaFeedbackDialog.open)betaFeedbackDialog.close();}
  if(session){
   setMomoAiVisibility(true);
   if(event==="SIGNED_IN"&&session.user.id!==currentUserId&&!$("auth-submit").disabled)
