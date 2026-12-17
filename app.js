@@ -1,3 +1,4 @@
+import {bytes as storageBytes,photoFile,mountStorage} from "./modules/storage.mjs?v=1";
 import {repeatControls,toolsMenu,matchMenu,workIntent,speechText,proposal,summaryTasks,comparison,monthWindow,scheduleDatePlan} from "./modules/ops.mjs?v=1";
 import {mountHome,dailyReader,suggested} from "./modules/group-home.mjs?v=2";
 import {calculateFinanceBalance,duesSnapshot,sumWon,eventSnapshot,summarizeAttendancePeriod} from "./modules/reports.mjs?v=1";
@@ -6694,7 +6695,9 @@ async function renderMeals(){
 async function renderPhotos(){
  const root=$("module-content");root.replaceChildren();
  const note=el("p",memberTerms("회원은 사진을 올리고 본인이 올린 사진을 삭제할 수 있습니다. 사진은 모임별 비공개 저장소에 보관됩니다."),"muted");
- const form=el("form",null,"photo-upload-form"),label=el("label","사진 선택"),input=el("input");input.type="file";input.accept="image/jpeg,image/png,image/webp";input.multiple=true;label.append(input);form.append(label);const caption=makeField("사진 설명(선택)","photo-caption","text","","사진 설명");form.append(caption);const upload=el("button","사진 올리기","button button-primary");upload.type="submit";form.append(upload);boardComposer(root,form,"사진 올리기",false,note);
+ const form=el("form",null,"photo-upload-form"),label=el("label","사진 선택"),input=el("input");input.type="file";input.accept="image/jpeg,image/png,image/webp";input.multiple=true;label.append(input);form.append(label);const caption=makeField("사진 설명(선택)","photo-caption","text","","사진 설명");form.append(caption);const upload=el("button","사진 올리기","button button-primary");upload.type="submit";const optimize=el("input");optimize.type="checkbox";optimize.checked=true;
+ const option=el("label",null,"photo-optimize");option.append(optimize,el("span","사진 용량 줄이기 · 큰 JPG·PNG는 긴 변 최대 2,000px로 변환하고 작아진 경우에만 적용"));
+ form.append(option,upload);boardComposer(root,form,"사진 올리기",false,note);
  const finder=makeListSearch("사진 설명·날짜 검색 (예: 2026-12)","장");
  root.append(finder.box);
  let version=0;
@@ -6800,9 +6803,14 @@ async function renderPhotos(){
   }finally{loading.remove();}
  }
  form.addEventListener("submit",async e=>{e.preventDefault();if(!current()||upload.disabled)return;const captionText=caption.querySelector("input").value.trim()||null;const files=[...input.files||[]];if(!files.length)return moduleMsg("사진을 선택해 주세요.");if(files.length>12)return moduleMsg("한 번에 최대 12장까지 올릴 수 있습니다.");setBusy(upload,true,"업로드 중…");moduleMsg("");
-  const uploadedPaths=[],savedPaths=[];
+  const uploadedPaths=[],savedPaths=[],shrink=optimize.checked;let savedBytes=0;
   try{
-   for(const file of files){
+   for(const original of files){
+    if(!current())return;
+    if(!["image/jpeg","image/png","image/webp"].includes(original.type)||original.size>10*1024*1024)throw new Error("JPG, PNG, WEBP 형식의 10MB 이하 사진만 올릴 수 있습니다.");
+    upload.textContent=(savedPaths.length+1)+" / "+files.length+"장 처리 중…";
+    const file=await photoFile(original,shrink,optimizeOrganizationImage);
+    savedBytes+=original.size-file.size;
     if(!current())return;
     if(!["image/jpeg","image/png","image/webp"].includes(file.type)||file.size>10*1024*1024)throw new Error("JPG, PNG, WEBP 형식의 10MB 이하 사진만 올릴 수 있습니다.");
     const ext=file.type==="image/jpeg"?"jpg":file.type.split("/")[1],path=org.id+"/"+crypto.randomUUID()+"."+ext;
@@ -6810,30 +6818,24 @@ async function renderPhotos(){
     const ins=await supabase.from("organization_photos").insert({organization_id:org.id,storage_path:path,caption:captionText,uploaded_by:viewer});if(ins.error)throw ins.error;savedPaths.push(path);
    }
    if(!current())return;
-   input.value="";caption.querySelector("input").value="";toast("사진 업로드 완료");await load();
-  }catch(err){const orphaned=uploadedPaths.filter(path=>!savedPaths.includes(path));if(orphaned.length){const rm=await supabase.storage.from("momo-photos").remove(orphaned);if(rm.error)console.warn("업로드 실패 파일 정리 실패",rm.error.message);}if(current())moduleMsg(err.message);}
+   input.value="";caption.querySelector("input").value="";toast(files.length+"장 업로드 완료"+(savedBytes?" · "+storageBytes(savedBytes)+" 절약":""));await load();
+  }catch(err){const orphaned=uploadedPaths.filter(path=>!savedPaths.includes(path));if(orphaned.length){const rm=await supabase.storage.from("momo-photos").remove(orphaned);if(rm.error)console.warn("업로드 실패 파일 정리 실패",rm.error.message);}if(current()){
+   if(savedPaths.length){input.value="";await load();}
+   moduleMsg((savedPaths.length?savedPaths.length+"장은 저장됐습니다. 나머지 사진만 선택하세요. ":"")+err.message);
+  }}
   finally{setBusy(upload,false);}
  });
  await load();
 }
 
 $("org-backup-btn")?.addEventListener("click",async()=>{
- const org=selectedOrg,button=$("org-backup-btn");
- if(!org||!canManageOrg(org)||button.disabled)return;
- if(!confirm("회원 및 재정 정보가 포함된 파일입니다. 안전한 장소에 보관해 주세요. 사진·첨부파일 원본은 포함되지 않습니다. 계속하시겠습니까?"))return;
- setBusy(button,true,"백업 준비 중…");
- try{
- const tables=["organization_people","organization_dues","finance_transactions","finance_opening_balances","attendance_events","attendance_records","organization_attendance_settings","organization_notices","organization_schedules"];
- const data={};
- for(const table of tables){
- if(selectedOrg?.id!==org.id)throw new Error("모임이 변경되었습니다.");
- const order=table==="organization_attendance_settings"?"organization_id":"id";
- data[table]=await loadPagedRows(()=>supabase.from(table==="organization_people"?"momo_directory":table).select("*").eq("organization_id",org.id).order(order));
- }
- if(selectedOrg?.id!==org.id)throw new Error("모임이 변경되었습니다.");
- const blob=new Blob([JSON.stringify({format:"momo-core-export-v1",organization_id:org.id,exported_at:new Date().toISOString(),data},null,2)],{type:"application/json"});
- const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="momo-backup-"+new Date().toISOString().slice(0,10)+".json";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);toast("기초 데이터 백업 파일을 만들었습니다.");
- }catch(e){toast("백업 실패: "+e.message);}finally{setBusy(button,false);}
+ const org=selectedOrg,viewer=currentUserId;
+ if(!org||!canManageOrg(org)||!viewer)return;
+ const {dialog,content}=attendanceDialog("저장공간 · 백업 및 복원","storage-tools");
+ document.body.append(dialog);
+ if(!openModuleDialog(dialog)){dialog.remove();return;}
+ const valid=()=>dialog.open&&selectedOrg?.id===org.id&&currentUserId===viewer&&canManageOrg(selectedOrg);
+ await mountStorage({org,content,valid,db:supabase});
 });
 
 $("education-admin-btn")?.addEventListener("click",()=>{
