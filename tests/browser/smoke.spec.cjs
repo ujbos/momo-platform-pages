@@ -274,3 +274,34 @@ test('modules first, separate admin checks',async({page},info)=>{
  await expect(checkbox).toBeVisible();await checkbox.check();await expect(checkbox).toBeChecked();
  await page.keyboard.press('Escape');await page.evaluate(()=>window.asMember());await expect(page.locator('#hub-add')).toBeHidden();
 });
+
+test('group introduction fills the form and counts existing and edited text',async({page},info)=>{
+ if(info.project.name==='mobile')await page.setViewportSize({width:360,height:720});
+ await page.route('**/*.supabase.co/**',route=>route.abort());
+ await page.route('**/app.js*',route=>route.fulfill({contentType:'text/javascript',body:'export {}'}));
+ await page.goto('/');
+ for(const prefix of ['settings','org']){
+  const field=page.locator('#'+prefix+'-description');
+  await field.evaluate(n=>{
+   n.value='축구 모임';
+   if(n.closest('details'))n.closest('details').open=true;
+   n.closest('dialog').showModal();
+  });
+  const count=page.locator('#'+prefix+'-description-count');
+  await expect(count).toHaveText('5 / 500자');
+  const metrics=await field.evaluate(n=>{
+   const rect=n.getBoundingClientRect(),style=getComputedStyle(n);
+   return [Math.abs(rect.width-n.parentElement.clientWidth)<2,rect.height>=150,parseFloat(style.fontSize)>=16,rect.left>=0&&rect.right<=innerWidth];
+  });
+  expect(metrics).toEqual([true,true,true,true]);
+  const intro='매주 일요일\n함께 운동해요.';
+  await field.fill(intro);
+  await expect(field).toHaveValue(intro);
+  await expect(count).toHaveText(intro.length+' / 500자');
+  await field.fill('가'.repeat(510));
+  await expect(count).toHaveText('500 / 500자');
+  expect(await field.evaluate(n=>n.scrollWidth<=n.clientWidth+1)).toBe(true);
+  await field.evaluate(n=>{n.form.reset();n.closest('dialog').close();});
+  await expect(count).toHaveText('0 / 500자');
+ }
+});
