@@ -8,7 +8,7 @@
   <title>모모 | 모두의 모임</title>
   <link rel="preconnect" href="https://esm.sh" crossorigin>
   <link rel="preconnect" href="https://oxnzwlkcurqrralspvss.supabase.co" crossorigin>
-  <link rel="modulepreload" href="./app.js?v=20261217-ops1">
+  <link rel="modulepreload" href="./app.js?v=20261217-storage1">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./momo-icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css?v=20261216-mobile">
@@ -140,6 +140,16 @@ html.large-momo #group-home .welcome-note summary{padding:10px 0}
 .task-recurrence{display:grid;gap:8px;border:1px solid #cfdbe8;border-radius:12px;min-width:0;margin:6px 0;padding:12px;grid-column:1/-1}
 .task-recurrence :is(select,input){box-sizing:border-box;min-height:44px;width:100%;font-size:16px}
 .task-recurrence small,.assistant-work p{overflow-wrap:anywhere;line-height:1.55}
+</style><style>
+dialog.storage-tools{width:min(94vw,560px);max-height:90dvh;overflow:auto;box-sizing:border-box}
+.storage-tools>div:not(.dialog-head){display:grid;grid-template-columns:minmax(0,1fr);gap:10px;line-height:1.55;overflow-wrap:anywhere}
+.storage-tools .storage-line{display:flex;justify-content:space-between;gap:8px;margin-top:9px}
+.storage-tools progress{width:100%;accent-color:#1c5da0;height:10px}
+.storage-tools :is(button,input,summary){min-height:44px;font-size:16px;max-width:100%;cursor:pointer}
+.storage-tools :is(h3,p){margin:6px 0}
+.storage-tools summary{padding-top:10px;color:#194e87}
+.photo-upload-form .photo-optimize{display:flex;align-items:center;gap:10px;grid-column:1/-1;min-height:48px;line-height:1.5}
+.photo-upload-form .photo-optimize input{width:23px;height:23px;flex:none}
 </style></head>
 <body>
   <div class="app-shell">
@@ -222,7 +232,7 @@ html.large-momo #group-home .welcome-note summary{padding:10px 0}
               <button id="members-permissions-btn" data-member-terms class="button button-ghost hidden" type="button">회원 권한 관리</button>
               <button id="education-admin-btn" class="button button-primary hidden" type="button">교육 관리</button>
               <button id="education-family-btn" class="button button-ghost hidden" type="button">학부모·학생·강사 화면</button>
-<button id="org-backup-btn" class="button button-ghost hidden" type="button">기초 데이터 백업</button>
+<button id="org-backup-btn" class="button button-ghost hidden" type="button">저장공간 · 백업 및 복원</button>
               <button id="module-settings-btn" class="button button-ghost hidden" type="button">관리항목 설정</button>
               <button id="org-settings-btn" class="button button-ghost hidden" type="button">단체 설정</button>
             </div>
@@ -451,7 +461,7 @@ html.large-momo #group-home .welcome-note summary{padding:10px 0}
     notice.querySelector("button").onclick=()=>location.reload();
   })();
   </script>
-  <script id="momo-entry" type="module" src="./app.js?v=20261217-ops1"></script>
+  <script id="momo-entry" type="module" src="./app.js?v=20261217-storage1"></script>
 <script>document.getElementById("show-password").addEventListener("change",function(){document.getElementById("password").type=this.checked?"text":"password";});document.getElementById("auth-form").addEventListener("submit",function(){document.getElementById("show-password").checked=false;document.getElementById("password").type="password";});</script>
 <dialog id="education-admin-dialog" style="width:min(720px,94vw);max-height:90dvh;overflow:auto"><div style="display:flex;justify-content:space-between;align-items:center"><h2>교육 관리</h2><button id="education-admin-close" class="button button-ghost" type="button">닫기</button></div><p>관리자 전용 · 학생 개인정보를 안전하게 관리해 주세요.</p><div id="education-admin-tabs" style="display:flex;flex-wrap:wrap;gap:6px"></div><div id="education-admin-content"></div></dialog>
 <dialog id="education-family-dialog" style="width:min(720px,94vw);max-height:90dvh;overflow:auto"><div style="display:flex;justify-content:space-between;align-items:center"><h2>학부모·학생·강사 화면</h2><button id="education-family-close" class="button button-ghost" type="button">닫기</button></div><p class="fine-print">승인된 연결만 자녀 또는 본인의 교육 정보를 볼 수 있습니다.</p><div id="education-family-content"></div></dialog>
