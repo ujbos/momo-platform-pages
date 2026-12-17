@@ -1438,6 +1438,15 @@ function personalTools(org,cards){
 }
 function setupModuleFinder(org,cards){
  personalTools(org,cards);
+ const panel=$("hub-panel"),options=$("hub-options");
+ if(panel&&options){
+  const expand=open=>{
+   panel.hidden=!open;options.setAttribute("aria-expanded",String(open));
+   options.textContent=open?"설정 닫기":"보기 설정";
+  };
+  expand(false);
+  options.onclick=()=>expand(panel.hidden);
+ }
  const grid=$("module-grid"),search=$("hub-query"),category=$("hub-category"),mode=$("hub-mode"),reset=$("hub-reset"),add=$("hub-add");
  $("hub-extra")?.remove();
  const extra=el("div");extra.id="hub-extra";
@@ -1875,6 +1884,10 @@ async function openOrganization(org,{showSetup=false}={}){
  await Promise.all([loadManagerPermissionState(org),refreshNicknameDirectory(org),renderOrganizationModules(org)]);
  if(selectedOrg?.id!==org.id)return;
  showView("workspace-view");
+ const settings=$("workspace-view").querySelector(".workspace-settings");
+ if(settings)settings.open=false;
+ window.scrollTo({top:0,behavior:"instant"});
+ if(setup.open)setup.scrollIntoView({block:"center"});
  refreshPendingJoinAlert(false);
  if(pendingJoinAlertTimer)clearInterval(pendingJoinAlertTimer);
  pendingJoinAlertTimer = setInterval(() => {
@@ -2115,7 +2128,7 @@ async function loadModuleSettings(){
   const updateAvailable=!!installedVersion&&compareModuleVersions(version,installedVersion)>0;
   const line=el("article",null,"module-setting-row");line.dataset.moduleKey=key;line._moduleSettings=cfg;
   line.dataset.search=(key+" "+info[1]+" "+info[2]+" "+memberTerms(info[1]+" "+info[2])+" "+category).toLocaleLowerCase();
-  const head=el("div",null,"module-setting-head"),toggle=el("input");toggle.type="checkbox";toggle.checked=!!row.enabled;toggle.dataset.enabled="1";toggle.disabled=key==="members";
+  const head=el("label",null,"module-setting-head"),toggle=el("input");toggle.type="checkbox";toggle.checked=!!row.enabled;toggle.dataset.enabled="1";toggle.disabled=key==="members";
   const titleText=el("strong",info[0]+" "+memberTerms(info[1]));
   const badge=el("span",category,"module-category-badge");
   const state=el("span",updateAvailable?"업데이트 가능":row.enabled?"사용 중":"보관함","module-state-badge");state.dataset.state="1";
@@ -2148,7 +2161,10 @@ async function loadModuleSettings(){
   const summary=el("summary","버전 변경 내역");
   const notes=el("ul");releaseNotes.forEach(note=>notes.append(el("li",note)));
   history.append(summary,notes);
-  line.append(head,fields,versionLine,history);
+  toggle.setAttribute("aria-label",memberTerms(info[1])+" 사용");
+  const customize=el("details",null,"module-customize");
+  customize.append(el("summary","이름·설명 및 버전"),fields,versionLine,history);
+  line.append(head,customize);
   if(educationModules[key]){
    toggle.setAttribute("aria-label",info[1]+" 사용");
    const help={
@@ -2291,6 +2307,7 @@ function resetCustomModuleForm(){
 $("module-settings-btn").addEventListener("click",async()=>{
  if(!selectedOrg||!canConfigureModules(selectedOrg))return;message("module-settings-message","");
  resetCustomModuleForm();openModuleDialog($("module-settings-dialog"));
+ $("module-settings-dialog").scrollTop=0;
  try{await loadModuleSettings();}catch(e){message("module-settings-message","관리항목을 불러오지 못했습니다: "+e.message);}
 });
 $("module-settings-close").addEventListener("click",()=>closeModuleDialog($("module-settings-dialog")));
@@ -2330,6 +2347,7 @@ async function saveBuiltInModuleSettings(){
  if(selectedOrg?.id!==org.id)return;
  await renderOrganizationModules(org);
  message("module-settings-message","모듈 사용 설정과 표시 순서를 저장했습니다.",true);
+ toast("모듈 설정을 저장했습니다.");
 }
 
 
