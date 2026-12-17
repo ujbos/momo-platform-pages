@@ -28,7 +28,7 @@ test('accessibility audit (report only)',async({page},testInfo)=>{
 test('release regression suite',async({},testInfo)=>{
  test.skip(testInfo.project.name!=='desktop','Run node tests once');
  const {execFileSync}=require('node:child_process');
- execFileSync(process.execPath,['--test','tests/assistant-actions.test.mjs','tests/stability.test.mjs','tests/group-home.test.mjs','tests/club.test.mjs'],{cwd:require('node:path').resolve(__dirname,'../..')});
+ execFileSync(process.execPath,['--test','tests/assistant-actions.test.mjs','tests/stability.test.mjs','tests/group-home.test.mjs','tests/club.test.mjs','tests/ops.test.mjs'],{cwd:require('node:path').resolve(__dirname,'../..')});
 });
 
 test('failed entry offers reload and quick pins stay scoped',async({page})=>{
@@ -137,4 +137,36 @@ test('club module cards, forms and private actions',async({page})=>{
  await panel.getByText('＋ 건의 작성').click();
  await expect(panel.locator('textarea')).toBeVisible();
  await expect(panel.getByText('보관')).toHaveCount(0);
+});
+
+test('recurring tasks require review and record the confirmed outcome',async({page})=>{
+ const source=require('node:fs').readFileSync(require('node:path').resolve(__dirname,'../../app.js'),'utf8');
+ const fixture=[
+  'import {repeatControls} from "./modules/ops.mjs?v=1";',
+  'const $=id=>document.getElementById(id),currentUserId="qa",selectedOrg={id:"test",name:"QA"},activeModule="tasks",canManageOrg=()=>true,loadPagedRows=async()=>[],callMemberManager=async()=>({members:[]}),toast=()=>{},setBusy=(b,x)=>{b.disabled=x;};',
+  'window.writes=[];const supabase={from:()=>({insert:data=>{window.writes.push(data);return Promise.resolve({error:null});}})};',
+  ...["el","makeField","makeForm","makeSelect","act","moduleMsg"].map(k=>source.split("\n").find(l=>l.startsWith("function "+k+"("))),
+  source.slice(source.indexOf('const aiForms=new WeakMap();'),source.indexOf('async function collectOps(')),
+  source.slice(source.indexOf('async function renderTasks('),source.indexOf('async function renderMeetings(')),
+  'const dialog=$("module-dialog");document.body.replaceChildren(dialog);dialog.showModal();await renderTasks();',
+  'const form=$("task-editor-form");form.closest("details").open=true;aiForms.set(form,{viewer:"qa",org:"test",kind:"음성 · 할 일"});',
+  'window.records=()=>aiRecord("qa","test");'
+ ].join("\n");
+ await page.route('**/*.supabase.co/**',r=>r.abort());
+ await page.route('**/app.js*',r=>r.fulfill({contentType:'text/javascript',body:fixture}));
+ await page.goto('/');
+ await page.locator('#task-title').fill('가상 점검');
+ await page.locator('#task-deadline').fill('2028-01-31');
+ await page.locator('#task-repeat').selectOption('monthly');
+ await page.locator('#task-end').fill('2028-03-31');
+ await expect(page.locator('.task-recurrence small')).toContainText('2028-02-29');
+ const submit=page.locator('#task-editor-form [type=submit]');
+ page.once('dialog',d=>d.dismiss());
+ await submit.click();
+ expect(await page.evaluate(()=>window.writes.length)).toBe(0);
+ page.once('dialog',d=>d.accept());
+ await submit.click();
+ expect(await page.evaluate(()=>window.writes[0].map(x=>x.due_date))).toEqual(['2028-01-31','2028-02-29','2028-03-31']);
+ expect(await page.evaluate(()=>window.records().map(x=>x.state))).toEqual(['등록 완료','승인','취소']);
+ expect(await page.evaluate(()=>JSON.stringify(window.records()))).not.toContain('가상 점검');
 });
