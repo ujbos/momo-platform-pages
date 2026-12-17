@@ -8,7 +8,7 @@
   <title>모모 | 모두의 모임</title>
   <link rel="preconnect" href="https://esm.sh" crossorigin>
   <link rel="preconnect" href="https://oxnzwlkcurqrralspvss.supabase.co" crossorigin>
-  <link rel="modulepreload" href="./app.js?v=20261217-storage1">
+  <link rel="modulepreload" href="./app.js?v=20261217-grid1">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./momo-icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css?v=20261216-mobile">
@@ -21,12 +21,12 @@
 #module-grid{margin-top:4px}
 #module-grid article:focus-visible{outline:3px solid #255caf;outline-offset:2px}
 #module-grid article h3{overflow-wrap:anywhere}
-#hub-description:has(input:not(:checked)) + #module-grid article p{display:none}
-#hub-description:has(input:not(:checked)) + #module-grid article{min-height:60px;padding:10px 8px}
-#hub-description:has(input:not(:checked)) + #module-grid:not(.hub-list){grid-template-columns:repeat(auto-fit,minmax(min(128px,100%),1fr));gap:8px}
-#hub-description:has(input:not(:checked)) + #module-grid:not(.hub-list) article{display:grid;align-content:center;text-align:center;min-height:86px;min-width:0;gap:6px}
-#hub-description:has(input:not(:checked)) + #module-grid article h3{margin:0;font-size:17px;line-height:1.35}
-#hub-description:has(input:not(:checked)) + #module-grid.hub-list .module-icon{grid-row:1}
+#workspace-view:has(#hub-description input:not(:checked)) #module-grid article p{display:none}
+#workspace-view:has(#hub-description input:not(:checked)) #module-grid article{min-height:60px;padding:10px 8px}
+#workspace-view:has(#hub-description input:not(:checked)) #module-grid:not(.hub-list){grid-template-columns:repeat(auto-fit,minmax(min(128px,100%),1fr));gap:8px}
+#workspace-view:has(#hub-description input:not(:checked)) #module-grid:not(.hub-list) article{display:grid;align-content:center;text-align:center;min-height:86px;min-width:0;gap:6px}
+#workspace-view:has(#hub-description input:not(:checked)) #module-grid article h3{margin:0;font-size:17px;line-height:1.35}
+#workspace-view:has(#hub-description input:not(:checked)) #module-grid.hub-list .module-icon{grid-row:1}
 #recent-clear{min-height:44px;background:white;border:1px solid #dce3ed;border-radius:12px;padding:8px 12px;color:#243752}
 </style>
 <style>
@@ -150,6 +150,46 @@ dialog.storage-tools{width:min(94vw,560px);max-height:90dvh;overflow:auto;box-si
 .storage-tools summary{padding-top:10px;color:#194e87}
 .photo-upload-form .photo-optimize{display:flex;align-items:center;gap:10px;grid-column:1/-1;min-height:48px;line-height:1.5}
 .photo-upload-form .photo-optimize input{width:23px;height:23px;flex:none}
+</style><style>
+#workspace-view .workspace-head{padding:10px 0;gap:6px;display:flex;flex-wrap:wrap;align-items:center}
+#workspace-view .workspace-title{flex:1 1 135px;gap:8px}
+#workspace-view .workspace-title h1{font-size:20px;line-height:1.3;margin:0}
+#workspace-view .workspace-title .org-logo{width:38px;height:38px;font-size:18px}
+#workspace-view .workspace-settings[open]{flex-basis:100%}
+#workspace-view .workspace-settings summary{padding:10px 6px}
+#workspace-view .workspace-quick-actions{gap:4px}
+#workspace-view .workspace-head .button,.module-toolbar .button{padding:8px 10px;min-height:44px}
+.module-toolbar{display:flex;align-items:center;gap:6px;margin:0 0 10px}
+.module-toolbar #hub-query{width:0;min-width:0;flex:1;padding:10px;border:1px solid #cad5e1;background:white;border-radius:12px;font-size:16px;min-height:44px;scroll-margin-top:94px}
+#workspace-view :is(.filter-result:has(#hub-reset[hidden]):has(#hub-result:not(:empty)),#pinned:empty,#hub-panel[hidden]){display:none}
+#workspace-view:has(#module-grid:empty) .filter-result{display:flex}
+#workspace-view #pinned{flex-wrap:nowrap;overflow-x:auto}
+#pinned button{flex:none}
+#hub-panel{margin:8px 0 12px;background:white;padding:0 12px;border:1px solid #dfe6ef;border-radius:14px}
+#hub-panel #personal-tools{border:0;padding:0;margin:6px 0}
+#hub-panel #hub-category{flex:1}
+#workspace-view #group-home{scroll-margin-top:94px}
+#module-settings-dialog .module-setting-head{cursor:pointer;min-height:44px;font-size:16px;margin:0}
+#module-settings-dialog .module-setting-head input{width:23px;height:23px;flex:none}
+#module-settings-dialog .module-setting-row{padding:6px 12px}
+.module-customize summary{color:#365779;cursor:pointer;padding:8px 0;font-size:14px}
+#module-settings-dialog #builtin-module-save{position:sticky;top:0;z-index:4;width:100%;min-height:44px;margin:6px 0}
+#module-settings-dialog .module-setting-row{scroll-margin-top:60px}
+@media(max-width:760px){
+ #workspace-view .workspace-title{order:-1;flex-basis:calc(100% - 85px)}
+ #workspace-view #workspace-role{order:-1;margin-left:auto}
+ #workspace-view .workspace-quick-actions{margin-right:auto}
+ #workspace-view #back-btn{display:none}
+ #workspace-view .workspace-settings summary{font-size:15px}
+ #workspace-view .module-toolbar .button{padding:8px;font-size:15px}
+ #workspace-view .org-photo-banner{height:clamp(80px,25vw,140px)}
+ html:not(.large-momo) #workspace-view:has(#hub-description input:not(:checked)) #module-grid:not(.hub-list){grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+ html:not(.large-momo) #workspace-view:has(#hub-description input:not(:checked)) #module-grid:not(.hub-list) article{min-height:80px;padding:9px 4px;gap:5px}
+ html:not(.large-momo) #workspace-view:has(#hub-description input:not(:checked)) #module-grid:not(.hub-list) h3{font-size:16px;letter-spacing:-.04em;word-break:keep-all;overflow-wrap:anywhere}
+ html.large-momo .module-toolbar{flex-wrap:wrap}
+ html.large-momo .module-toolbar #hub-query{flex-basis:100%}
+}
+@media(max-width:335px){html:not(.large-momo) #workspace-view:has(#hub-description input:not(:checked)) #module-grid:not(.hub-list){grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style></head>
 <body>
   <div class="app-shell">
@@ -238,6 +278,26 @@ dialog.storage-tools{width:min(94vw,560px);max-height:90dvh;overflow:auto;box-si
             </div>
           </details>
         </div>
+        <div class="module-toolbar">
+          <input id="hub-query" type="search" autocomplete="off" aria-label="모임 기능 통합 검색" placeholder="모듈 검색">
+          <button type="button" class="button button-ghost" id="hub-options" aria-expanded="false" aria-controls="hub-panel">보기 설정</button>
+          <button type="button" class="button button-primary" id="hub-add" aria-haspopup="dialog" hidden>모듈 관리</button>
+        </div>
+        <div id="hub-panel" hidden>
+        <section id="personal-tools" aria-label="내 바로가기">
+          <div class="hub-title"><strong>즐겨찾기</strong><button type="button" id="pin-edit" aria-expanded="false">즐겨찾기 편집</button></div>
+          <div id="pin-options" hidden></div>
+
+        </section>
+        <div id="hub-tools">
+          <select id="hub-category" aria-label="관리항목 분류"></select>
+          <button type="button" id="hub-mode" aria-pressed="false">목록 보기</button>
+        </div>
+        <label id="hub-description"><input type="checkbox"> 메뉴 설명 보기</label>
+        </div>
+          <div id="pinned" class="personal-row"></div>
+        <div class="hub-title filter-result"><span id="hub-result" role="status"></span><button type="button" id="hub-reset" hidden>전체 보기</button></div>
+        <div id="module-grid" class="module-grid" aria-label="모임 모듈"></div>
         <details id="workspace-getting-started" class="workspace-getting-started" hidden>
           <summary>우리 모임 시작하기</summary>
           <div class="workspace-start-actions">
@@ -246,23 +306,6 @@ dialog.storage-tools{width:min(94vw,560px);max-height:90dvh;overflow:auto;box-si
             <button id="setup-info" class="button button-ghost" type="button">모임 소개·사진 설정</button>
           </div>
         </details>
-        <div class="hub-title"><h2 class="workspace-module-heading">관리항목</h2>
-          <button type="button" class="button button-ghost" id="hub-add" hidden>＋ 기능 추가</button>
-        </div>
-        <section id="personal-tools" aria-label="내 바로가기">
-          <div class="hub-title"><strong>즐겨찾기</strong><button type="button" id="pin-edit" aria-expanded="false">즐겨찾기 편집</button></div>
-          <div id="pin-options" hidden></div>
-          <div id="pinned" class="personal-row"></div>
-
-        </section>
-        <div id="hub-tools">
-          <input id="hub-query" type="search" autocomplete="off" aria-label="모임 기능 통합 검색" placeholder="기능 검색 (예: 장비 빌리기)">
-          <select id="hub-category" aria-label="관리항목 분류"></select>
-          <button type="button" id="hub-mode" aria-pressed="false">목록 보기</button>
-        </div>
-        <div class="hub-title"><span id="hub-result" role="status"></span><button type="button" id="hub-reset" hidden>전체 보기</button></div>
-        <label id="hub-description"><input type="checkbox"> 메뉴 설명 보기</label>
-        <div id="module-grid" class="module-grid"></div>
           <div id="recent-wrap" hidden><div class="hub-title"><strong>최근 사용</strong><button type="button" id="recent-clear">기록 지우기</button></div><div id="recent-tools" class="personal-row"></div></div>
       </section>
       <section id="public-org-directory" class="public-org-directory" hidden aria-label="공개 모임 찾기">
@@ -348,21 +391,22 @@ dialog.storage-tools{width:min(94vw,560px);max-height:90dvh;overflow:auto;box-si
   </dialog>
   <dialog id="settings-dialog" class="dialog"><form id="settings-form"><div class="dialog-head"><div><h2>단체 기본 설정</h2></div><button type="button" id="settings-close" class="close-btn" aria-label="닫기">×</button></div><label>단체명<input id="settings-name" maxlength="120" required placeholder="단체 이름"></label><label>모임 소개<textarea id="settings-description" maxlength="500" rows="3" placeholder="모임의 목적과 활동을 소개해 주세요."></textarea></label><label>활동 지역<input id="settings-region" maxlength="80" placeholder="예: 경북 구미시, 서울 강남구"></label><label class="org-visibility-choice"><input id="settings-is-public" type="checkbox"><span><strong>공개 모임</strong><small>공개 모임으로 설정하면 누구나 모모에서 검색할 수 있습니다.</small></span></label><label>단체 대표 사진 (선택)<input id="settings-logo" type="file" accept="image/png,image/jpeg,image/webp"></label><div id="settings-logo-preview-wrap" class="settings-photo-preview" hidden><img id="settings-logo-preview" alt="단체 대표 사진 미리보기"></div><div class="settings-photo-actions"><button id="settings-photo-delete" class="button button-danger hidden" type="button">현재 사진 삭제</button></div><p class="fine-print">새 사진을 선택하면 기존 사진이 교체됩니다. PNG, JPG, WEBP / 최대 10MB</p><p id="settings-message" class="message" role="status"></p><button id="settings-save" class="button button-primary full" type="submit">변경사항 저장</button></form></dialog>
   <dialog id="module-settings-dialog" class="dialog module-settings-dialog">
-    <div class="dialog-head"><div><h2>모임 관리항목 설정</h2></div><button type="button" id="module-settings-close" class="close-btn" aria-label="닫기">×</button></div>
-    <p class="fine-print">기능 추가에서 필요한 기능을 검색하고 체크한 뒤 적용하세요. 이 설정은 현재 모임에만 적용됩니다.</p>
+    <div class="dialog-head"><div><h2>모듈 관리</h2></div><button type="button" id="module-settings-close" class="close-btn" aria-label="닫기">×</button></div>
+    <p class="fine-print">사용할 모듈을 체크하고 ‘모듈 설정 저장’을 누르세요. 체크를 해제해도 기존 자료는 보관됩니다.</p>
     <section class="module-market-panel" aria-label="기능 추가">
-      <div class="module-market-heading"><strong>🔎 기능 추가</strong><span>필요한 기능을 찾아 추가하세요.</span></div>
+
       <input id="module-market-search" class="module-market-search" type="search" placeholder="모듈 검색 (예: 교육, 수강관리, 출석)" aria-label="모듈 검색">
-      <details open><summary style="padding:10px 0;cursor:pointer">모임별 기록 양식</summary><div id="template-options" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr));gap:6px"></div><p class="fine-print">양식을 선택한 뒤 아래에서 이름을 확인하고 ‘이 모임에 추가’를 누르세요. 기록은 모임 회원에게 보입니다.</p></details>
-      <p id="module-market-count" class="module-market-count" aria-live="polite"></p><p class="fine-print">기능 켜기·끄기는 이 모임에만 적용되며 기존 자료는 보관됩니다. 새 버전이 있으면 여기서 업데이트할 수 있습니다.</p>
+      <details><summary style="padding:10px 0;cursor:pointer">모임별 기록 양식</summary><div id="template-options" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr));gap:6px"></div><p class="fine-print">양식을 선택한 뒤 아래에서 이름을 확인하고 ‘이 모임에 추가’를 누르세요. 기록은 모임 회원에게 보입니다.</p></details>
+      <p id="module-market-count" class="module-market-count" aria-live="polite"></p>
     </section>
-    <section id="module-update-notice" class="module-update-notice" aria-live="polite" aria-label="모듈 업데이트 알림"></section>
+
     <details id="module-order-panel" class="custom-record-card">
       <summary>모듈 표시 순서</summary>
       <ol id="module-order-list" class="module-order-list"></ol>
       <p id="module-order-status" class="muted" role="status"></p>
     </details>
     <div id="builtin-module-settings" class="builtin-module-settings"></div>
+    <section id="module-update-notice" class="module-update-notice" aria-live="polite" aria-label="모듈 업데이트 알림"></section>
     <h3 class="setup-section-title">나만의 관리항목 추가</h3>
     <form id="custom-module-form" class="custom-module-form">
       <input id="custom-module-id" type="hidden">
@@ -461,7 +505,7 @@ dialog.storage-tools{width:min(94vw,560px);max-height:90dvh;overflow:auto;box-si
     notice.querySelector("button").onclick=()=>location.reload();
   })();
   </script>
-  <script id="momo-entry" type="module" src="./app.js?v=20261217-storage1"></script>
+  <script id="momo-entry" type="module" src="./app.js?v=20261217-grid1"></script>
 <script>document.getElementById("show-password").addEventListener("change",function(){document.getElementById("password").type=this.checked?"text":"password";});document.getElementById("auth-form").addEventListener("submit",function(){document.getElementById("show-password").checked=false;document.getElementById("password").type="password";});</script>
 <dialog id="education-admin-dialog" style="width:min(720px,94vw);max-height:90dvh;overflow:auto"><div style="display:flex;justify-content:space-between;align-items:center"><h2>교육 관리</h2><button id="education-admin-close" class="button button-ghost" type="button">닫기</button></div><p>관리자 전용 · 학생 개인정보를 안전하게 관리해 주세요.</p><div id="education-admin-tabs" style="display:flex;flex-wrap:wrap;gap:6px"></div><div id="education-admin-content"></div></dialog>
 <dialog id="education-family-dialog" style="width:min(720px,94vw);max-height:90dvh;overflow:auto"><div style="display:flex;justify-content:space-between;align-items:center"><h2>학부모·학생·강사 화면</h2><button id="education-family-close" class="button button-ghost" type="button">닫기</button></div><p class="fine-print">승인된 연결만 자녀 또는 본인의 교육 정보를 볼 수 있습니다.</p><div id="education-family-content"></div></dialog>
