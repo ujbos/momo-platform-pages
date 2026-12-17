@@ -5131,6 +5131,7 @@ const betaFeedbackDialog=$("beta-feedback-dialog");
 const betaHistory=$("beta-history")||document.createElement("details"),betaList=$("beta-list")||document.createElement("div"),betaMore=$("beta-more")||document.createElement("button");
 let betaEpoch=0,betaRetry=null,betaLimit=10,betaViewer=null;
 function clearBeta(){
+ $("beta-desk")?.replaceChildren();
  betaEpoch++;betaViewer=null;betaRetry=null;betaLimit=10;
  betaHistory.open=false;betaHistory.hidden=true;betaList.replaceChildren();betaMore.hidden=true;
  betaFeedbackForm.reset();betaFeedbackForm.hidden=true;
@@ -5141,6 +5142,8 @@ $("beta-feedback-open").addEventListener("click",()=>{
  betaHistory.hidden=betaFeedbackForm.hidden=!currentUserId;
  message("beta-feedback-status",currentUserId?"":"오류 신고와 개선 요청은 로그인 후 보낼 수 있습니다.");
  betaFeedbackDialog.showModal();
+ const host=$("beta-desk"),viewer=betaViewer;
+ if(host&&viewer&&supabase.rpc)import("./modules/beta-tools.mjs?v=1").then(m=>m.mountDesk({host,db:supabase,valid:()=>viewer===currentUserId&&betaViewer===viewer&&betaFeedbackDialog.open})).catch(()=>{});
 });
 async function betaRead(){
  const user=betaViewer,epoch=++betaEpoch;
@@ -5198,38 +5201,43 @@ betaFeedbackForm.addEventListener("submit",async e=>{
   if(valid())message("beta-feedback-status","접수 여부를 내 의견에서 확인한 뒤 다시 시도해 주세요.");
  }finally{setBusy(button,false);field.readOnly=false;kind.disabled=false;}
 });
-$("withdrawal-open").addEventListener("click",async()=>{
- const user=currentUserId,dialog=$("withdrawal-dialog"),button=$("withdrawal-submit");
- if(!user)return;
- button.disabled=true;
+let withdrawalEpoch=0;
+const withdrawalDialog=$("withdrawal-dialog"),withdrawalSubmit=$("withdrawal-submit"),withdrawalCancel=$("withdrawal-cancel");
+async function withdrawalAction(action){
+ const user=currentUserId;
+ if(!user||!withdrawalDialog.open)return;
+ if(action==="submit"&&!confirm("모모 계정 탈퇴를 요청할까요?"))return;
+ if(action==="cancel"&&!confirm("탈퇴 요청을 취소하고 계정을 유지할까요?"))return;
+ const token=++withdrawalEpoch;
+ const valid=()=>withdrawalDialog.open&&currentUserId===user&&withdrawalEpoch===token;
+ withdrawalSubmit.disabled=true;
+ if(withdrawalCancel)withdrawalCancel.hidden=true;
  message("withdrawal-status","접수 내역을 확인하고 있습니다.");
- dialog.showModal();
  try{
-  const {data,error}=await withListTimeout(supabase.from("account_withdrawal_requests").select("requested_at").eq("user_id",user).maybeSingle());
-  if(!dialog.open||user!==currentUserId)return;
+  const table=()=>supabase.from("account_withdrawal_requests");
+  if(action==="submit"){
+   const {error}=await withListTimeout(table().insert({user_id:user}));
+   if(error&&error.code!=="23505")throw error;
+  }
+  if(action==="cancel"){
+   const {error}=await withListTimeout(table().delete().eq("user_id",user).is("review_started_at",null));
+   if(error)throw error;
+  }
+  if(!valid())return;
+  const {data,error}=await withListTimeout(table().select("requested_at,review_started_at").eq("user_id",user).maybeSingle());
+  if(!valid())return;
   if(error)throw error;
-  message("withdrawal-status",data?"이미 탈퇴 요청이 접수되었습니다.":"",true);
-  button.disabled=!!data;
- }catch{if(dialog.open&&user===currentUserId)message("withdrawal-status","접수 내역을 확인하지 못했습니다. 창을 닫고 다시 열어 주세요.");}
-});
-$("withdrawal-submit").addEventListener("click",async()=>{
- const user=currentUserId,button=$("withdrawal-submit");
- if(!user||button.disabled||!confirm("모모 계정 탈퇴를 요청할까요?"))return;
- setBusy(button,true,"접수 중…");
- try{
-  const {error}=await withListTimeout(supabase.from("account_withdrawal_requests").insert({user_id:user}));
-  if(user!==currentUserId)return;
-  if(error&&error.code!=="23505")throw error;
-  message("withdrawal-status","탈퇴 요청이 접수되었습니다.",true);
-  setBusy(button,false);button.disabled=true;
- }catch{
-  if(user===currentUserId)message("withdrawal-status","접수 결과를 확인하지 못했습니다. 다시 시도해 주세요.");
-  setBusy(button,false);
- }
-});
-
+  withdrawalSubmit.disabled=!!data;
+  if(withdrawalCancel)withdrawalCancel.hidden=!data||!!data.review_started_at;
+  message("withdrawal-status",data?(data.review_started_at?"운영자가 검토 중입니다.":"탈퇴 요청이 접수되었습니다.")+" · "+new Date(data.requested_at).toLocaleString("ko-KR"):action==="cancel"?"탈퇴 요청을 취소했습니다.":"접수된 요청이 없습니다.",true);
+ }catch{if(valid())message("withdrawal-status","처리 결과를 확인하지 못했습니다. 창을 닫고 다시 열어 확인하세요.");}
+}
+$("withdrawal-open").addEventListener("click",()=>{if(currentUserId){withdrawalDialog.showModal();withdrawalAction("check");}});
+withdrawalSubmit.onclick=()=>withdrawalAction("submit");
+if(withdrawalCancel)withdrawalCancel.onclick=()=>withdrawalAction("cancel");
 supabase.auth.onAuthStateChange((event,session)=>{
  $("withdrawal-open").hidden=!session;
+ if(session?.user.id!==currentUserId&&withdrawalDialog.open)withdrawalDialog.close();
  if(!session||(betaViewer&&session.user.id!==betaViewer)){clearBeta();if(betaFeedbackDialog.open)betaFeedbackDialog.close();}
  if(session){
   setMomoAiVisibility(true);
@@ -6927,6 +6935,10 @@ $("org-backup-btn")?.addEventListener("click",async()=>{
  if(!openModuleDialog(dialog)){dialog.remove();return;}
  const valid=()=>dialog.open&&selectedOrg?.id===org.id&&currentUserId===viewer&&canManageOrg(selectedOrg);
  await mountStorage({org,content,valid,db:supabase});
+ if(valid())try{
+  const m=await import("./modules/beta-tools.mjs?v=1");
+  if(valid())m.mountFiles({org,content,valid,db:supabase});
+ }catch{if(valid())content.append(el("p","파일 백업 도구를 불러오지 못했습니다. 다시 열어 주세요."));}
 });
 
 $("education-admin-btn")?.addEventListener("click",()=>{
