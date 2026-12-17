@@ -179,7 +179,7 @@ test('storage usage and review before restore',async({page})=>{
  const dialog=document.createElement("dialog");dialog.className="dialog storage-tools";const content=document.createElement("div");dialog.append(content);document.body.replaceChildren(dialog);dialog.showModal();
  const data=${JSON.stringify(data)};
  window.applied=0;
- const db={rpc:async(name,args)=>({data:name==="momo_group_storage"?{"momo-photos":{files:2,bytes:2048,unknown:0}}:name==="momo_core_snapshot"?{data}:args.p_confirm?(window.applied++,{applied:true}):{counts:{...Object.fromEntries(Object.keys(data).map(k=>[k,0])),organization_notices:1},token:"qa"}})};
+ const db={rpc:async(name,args)=>({data:name==="momo_group_storage"?{"momo-photos":{files:2,bytes:2048,unknown:0}}:name==="momo_core_snapshot"?{data,organization_id:"qa",format:"momo-core-export-v2",exported_at:"2026-12-17"}:args.p_confirm?(window.applied++,{applied:true}):{counts:{...Object.fromEntries(Object.keys(data).map(k=>[k,0])),organization_notices:args.p_data.organization_notices.length},token:"qa"}})};
  window.compress=async()=>{
   const canvas=document.createElement("canvas");canvas.width=2400;canvas.height=240;
   const ctx=canvas.getContext("2d"),pixels=ctx.createImageData(2400,240);
@@ -197,6 +197,14 @@ test('storage usage and review before restore',async({page})=>{
  await page.goto('/');
  await expect(page.locator('.storage-tools h3').first()).toContainText('2.0 KiB');
  expect(await page.evaluate(()=>window.compress())).toEqual(["image/webp",2000,true]);
+ page.once("dialog",d=>d.accept());
+ const downloaded=page.waitForEvent('download');
+ await page.getByText("기초 자료 백업 받기").click();
+ const backup=await downloaded;
+ expect(backup.suggestedFilename()).toMatch(/^momo-qa-.*\.json$/);
+ await page.locator('.storage-tools input[type=file]').setInputFiles(await backup.path());
+ await page.getByText("누락된 자료 비교").click();
+ await expect(page.getByText("복원할 누락 기록이 없습니다.")).toBeVisible();
  data.organization_notices=[{id:"note",organization_id:"qa",title:"QA"}];
  await page.locator('.storage-tools input[type=file]').setInputFiles({name:"test.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({format:"momo-core-export-v1",organization_id:"qa",exported_at:"2026-12-17",data}))});
  await page.getByText("누락된 자료 비교").click();
