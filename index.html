@@ -8,7 +8,7 @@
   <title>모모 | 모두의 모임</title>
   <link rel="preconnect" href="https://esm.sh" crossorigin>
   <link rel="preconnect" href="https://oxnzwlkcurqrralspvss.supabase.co" crossorigin>
-  <link rel="modulepreload" href="./app.js?v=20261217-prebeta1">
+  <link rel="modulepreload" href="./app.js?v=20261217-prebeta2">
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./momo-icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css?v=20261216-mobile">
@@ -204,6 +204,15 @@ dialog.storage-tools{width:min(94vw,560px);max-height:90dvh;overflow:auto;box-si
 }
 .intro-label textarea::placeholder{color:#657187;opacity:1}
 .dialog .intro-label textarea:focus{border-color:#b18a37;box-shadow:0 0 0 3px #b18a3718}
+</style><style>
+#beta-feedback-dialog{max-height:90dvh;overflow:auto}
+#beta-feedback-form :is(textarea,select){display:block;width:100%;box-sizing:border-box;margin-top:8px;border:1px solid #bccada;border-radius:10px;padding:10px;font-weight:400;font-family:inherit;font-size:16px;line-height:1.55;background:white;color:#17243a}
+#beta-history{border:1px solid #dce4ed;border-radius:14px;background:#f6f9fc;padding:0 12px}
+#beta-history summary{padding:13px 0;font-weight:700;cursor:pointer}
+#beta-history article{padding:12px 0;border-top:1px solid #dce4ed}
+#beta-history p{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.55;margin:6px 0}
+#beta-history small{display:block;color:#526278;margin-top:6px}
+#beta-history button{min-height:44px;margin:6px 0}
 </style></head>
 <body>
   <div class="app-shell">
@@ -342,6 +351,12 @@ dialog.storage-tools{width:min(94vw,560px);max-height:90dvh;overflow:auto;box-si
     <h2 id="beta-feedback-title">모모 베타 준비 안내</h2>
     <p>현재 안정화 및 비공개 베타 준비 단계입니다. 정식 출시 전에는 기능이 변경될 수 있습니다. 중요한 원본 자료는 별도로 보관해 주세요.</p>
     <p>보안 검증이 끝나기 전에는 학생, 헌금, 금융 증빙 등 민감한 실제 자료를 등록하지 마세요.</p>
+    <details hidden id="beta-history">
+      <summary>내 의견 · 처리 결과</summary>
+      <button id="beta-refresh" class="button button-ghost" type="button">새로고침</button>
+      <div id="beta-list" aria-live="polite"></div>
+      <button id="beta-more" class="button button-ghost" type="button" hidden>더 보기</button>
+    </details>
     <form id="beta-feedback-form" hidden>
       <label>의견 종류<select id="beta-feedback-category" required><option value="bug">오류 신고</option><option value="suggestion">개선 요청</option><option value="accessibility">사용하기 불편한 점</option><option value="other">기타</option></select></label>
       <label>내용<textarea id="beta-feedback-message" rows="5" minlength="5" maxlength="1000" required placeholder="어떤 화면에서 무엇을 했을 때 문제가 생겼나요?"></textarea></label>
@@ -549,7 +564,7 @@ dialog.storage-tools{width:min(94vw,560px);max-height:90dvh;overflow:auto;box-si
     update();
   }
   </script>
-  <script id="momo-entry" type="module" src="./app.js?v=20261217-prebeta1"></script>
+  <script id="momo-entry" type="module" src="./app.js?v=20261217-prebeta2"></script>
 <script>document.getElementById("show-password").addEventListener("change",function(){document.getElementById("password").type=this.checked?"text":"password";});document.getElementById("auth-form").addEventListener("submit",function(){document.getElementById("show-password").checked=false;document.getElementById("password").type="password";});</script>
 <dialog id="education-admin-dialog" style="width:min(720px,94vw);max-height:90dvh;overflow:auto"><div style="display:flex;justify-content:space-between;align-items:center"><h2>교육 관리</h2><button id="education-admin-close" class="button button-ghost" type="button">닫기</button></div><p>관리자 전용 · 학생 개인정보를 안전하게 관리해 주세요.</p><div id="education-admin-tabs" style="display:flex;flex-wrap:wrap;gap:6px"></div><div id="education-admin-content"></div></dialog>
 <dialog id="education-family-dialog" style="width:min(720px,94vw);max-height:90dvh;overflow:auto"><div style="display:flex;justify-content:space-between;align-items:center"><h2>학부모·학생·강사 화면</h2><button id="education-family-close" class="button button-ghost" type="button">닫기</button></div><p class="fine-print">승인된 연결만 자녀 또는 본인의 교육 정보를 볼 수 있습니다.</p><div id="education-family-content"></div></dialog>
