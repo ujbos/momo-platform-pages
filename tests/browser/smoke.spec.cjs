@@ -354,3 +354,40 @@ test('pre-beta feedback requires sign-in and handles submit success or failure',
  await expect(page.locator('#beta-list')).toBeEmpty();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
+
+test('beta attachments and operator controls with isolated fixtures',async({page})=>{
+ await page.route('**/*.supabase.co/**',r=>r.abort());
+ await page.route('**/app.js*',r=>r.fulfill({contentType:'text/javascript',body:`
+ import {mountFiles,mountDesk,pack,unpack} from './modules/beta-tools.mjs?v=1';
+ const content=document.createElement('div'),host=document.createElement('div');
+ document.body.replaceChildren(content,host);
+ const row={bucket:'momo-photos',path:'group/photo.jpg',size:3,present:false};
+ const fixture=await pack('group',[row],async()=>new Blob(['abc']));
+ window.rejected=0;
+ for(const [org,b] of [['other',fixture],['group',new Blob([fixture.slice(0,-1),'z'])]]){
+  try{await unpack(org,b);}catch{window.rejected++;}
+ }
+ window.uploads=[];
+ const storage={from:()=>({upload:async(p,b,o)=>{window.uploads.push([p,await b.text(),o.upsert]);row.present=true;return {};}})};
+ const db={storage,rpc:async()=>({data:[row]})};
+ mountFiles({org:{id:'group',name:'QA'},content,db,valid:()=>true});
+ const dt=new DataTransfer();dt.items.add(new File([fixture],'test.momo'));content.querySelector('input').files=dt.files;
+ await mountDesk({host,db:{rpc:async()=>({data:false})},valid:()=>true});
+ window.blocked=!host.children.length;
+ const desk={rpc:async(_,p)=>({data:p.op==='list'?{summary:[],withdrawals:[],reports:[{id:'x',status:'received',category:'bug',message:'QA report',created_at:'2026-12-17'}]}:true})};
+ await mountDesk({host,db:desk,valid:()=>true});
+ `}));
+ await page.goto('/');
+ await expect(page.getByText('베타 운영자 관리')).toBeVisible();
+ expect(await page.evaluate(()=>[window.rejected,window.blocked])).toEqual([2,true]);
+ await page.getByText('사진첩·재정 증빙 원본 백업 및 복구').click();
+ await page.getByText('누락 파일 비교').click();
+ await expect(page.getByText('누락 파일 복구',{exact:true})).toBeVisible();
+ page.once('dialog',d=>d.accept());await page.getByText('누락 파일 복구',{exact:true}).click();
+ await expect(page.getByText(/1개 복구 완료/)).toBeVisible();
+ expect(await page.evaluate(()=>window.uploads)).toEqual([['group/photo.jpg','abc',false]]);
+ await page.getByText('누락 파일 비교').click();
+ await expect(page.getByText(/복구 가능 0개/)).toBeVisible();
+ await page.getByText('베타 운영자 관리').click();await page.getByText(/접수 · 오류/).click();
+ await expect(page.getByText('QA report')).toBeVisible();
+});
