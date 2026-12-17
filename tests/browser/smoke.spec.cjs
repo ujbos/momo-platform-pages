@@ -305,3 +305,39 @@ test('group introduction fills the form and counts existing and edited text',asy
   await expect(count).toHaveText('0 / 500자');
  }
 });
+
+
+test('pre-beta feedback requires sign-in and handles submit success or failure',async({page})=>{
+ const source=require('node:fs').readFileSync(require('node:path').resolve(__dirname,'../../app.js'),'utf8');
+ const start=source.indexOf('const betaFeedbackForm='),end=source.indexOf('$("withdrawal-open").addEventListener',start);
+ expect(start).toBeGreaterThan(0);expect(end).toBeGreaterThan(start);
+ const fixture=[
+ 'const $=id=>document.getElementById(id);let currentUserId=null;',
+ 'window.signIn=()=>{currentUserId="qa"};window.writes=[];window.fail=false;',
+ 'const message=(id,text)=>{$(id).textContent=text;};const setBusy=(b,v)=>{b.disabled=v;};const withListTimeout=p=>p;',
+ 'const supabase={from:table=>({insert:async data=>{window.writes.push({table,data});return {error:window.fail?new Error("test"):null};}})};',
+ source.slice(start,end)
+ ].join('\n');
+ await page.route('**/*.supabase.co/**',r=>r.abort());
+ await page.route('**/app.js*',r=>r.fulfill({contentType:'text/javascript',body:fixture}));
+ await page.goto('/');
+ await page.locator('#beta-feedback-open').click();
+ await expect(page.locator('#beta-feedback-form')).toBeHidden();
+ await expect(page.locator('#beta-feedback-status')).toContainText('로그인');
+ await page.locator('#beta-feedback-dialog form[method=dialog] button').click();
+ await page.evaluate(()=>window.signIn());
+ await page.locator('#beta-feedback-open').click();
+ await expect(page.locator('#beta-feedback-form')).toBeVisible();
+ await page.locator('#beta-feedback-category').selectOption('suggestion');
+ await page.locator('#beta-feedback-message').fill('가상 개선 의견');
+ await page.evaluate(()=>window.fail=true);
+ await page.locator('#beta-feedback-submit').click();
+ await expect(page.locator('#beta-feedback-status')).toContainText('다시 시도');
+ await expect(page.locator('#beta-feedback-message')).toHaveValue('가상 개선 의견');
+ await page.evaluate(()=>window.fail=false);
+ await page.locator('#beta-feedback-submit').click();
+ await expect(page.locator('#beta-feedback-status')).toContainText('접수되었습니다');
+ await expect(page.locator('#beta-feedback-message')).toHaveValue('');
+ expect(await page.evaluate(()=>window.writes[1])).toEqual({table:'momo_beta_feedback',data:{category:'suggestion',message:'가상 개선 의견',app_version:'0.9-prebeta'}});
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
