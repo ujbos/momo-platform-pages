@@ -213,3 +213,54 @@ test('storage usage and review before restore',async({page})=>{
  page.once("dialog",d=>d.dismiss());await apply.click();expect(await page.evaluate(()=>window.applied)).toBe(0);
  page.once("dialog",d=>d.accept());await apply.click();await expect(page.getByText(/1건을 복원했습니다/)).toBeVisible();
 });
+
+test('modules first, separate admin checks',async({page},info)=>{
+ if(info.project.name==='mobile')await page.setViewportSize({width:360,height:720});
+ const source=require('node:fs').readFileSync(require('node:path').resolve(__dirname,'../../app.js'),'utf8');
+ const slice=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
+ const fixture=`
+ import {mountHome} from "./modules/group-home.mjs?v=2";
+ const $=id=>document.getElementById(id),org={id:'qa',role:'admin'},selectedOrg=org,currentUserId='test';
+ const canManageOrg=o=>o.role==='admin',canConfigureModules=canManageOrg,personalStore=()=>({}),savePersonal=()=>{},personalTools=()=>{},moduleCategories={},educationModules={};
+ const matchMenu=()=>[],menuListing=()=>[],moduleInfo=Object.fromEntries(Array.from({length:40},(_,i)=>['k'+i,['📅', ['회원관리','출석관리','회비관리','재정관리','공지사항','일정관리'][i]||'모듈 '+i,'설명']]));
+ const moduleRegistry=Object.keys(moduleInfo).map(key=>({key,version:'1'})),memberTerms=s=>s,localizedModuleLabel=(s,f)=>s||f,compareModuleVersions=()=>0;
+ const visibilitySettings=async()=>{},renderCustomModuleSettings=async()=>[],renderTemplateChoices=()=>{},setupModuleOrder=()=>{},act=(s,c,fn)=>{const b=el('button',s,c);b.onclick=fn;return b;};
+ const supabase={from:()=>({select(){return this},eq(){return this},order(){return {data:[]}}})};
+ ${slice('function el(tag,text,cls)','\n')}
+ ${slice('function setupModuleFinder','let currentHome=')}
+ ${slice('async function loadModuleSettings','async function renderCustomModuleSettings')}
+ const view=$('workspace-view');document.querySelector('main').replaceChildren(view);view.hidden=false;view.className='';
+ $('workspace-name').textContent='모모 기능 테스트 모임';
+ for(const k of ['notification-inbox-btn','module-settings-btn','logout-btn','user-label'])$(k).classList.remove('hidden');
+ $('user-label').textContent='테스트';$('workspace-getting-started').hidden=false;
+ const cards=new Map();
+ for(const [key,[icon,name,desc]] of Object.entries(moduleInfo)){
+  const card=el('article',null,'module-card module-card-active');card.dataset.moduleKey=key;
+  card.append(el('div',icon,'module-icon'),el('h3',name),el('p',desc));card.onclick=()=>view.dataset.open=key;
+  cards.set(key,card);$('module-grid').append(card);
+ }
+ const root=el('section');root.id='group-home';root.tabIndex=-1;$('workspace-getting-started').before(root);
+ mountHome({root,cards,admin:true,day:'2026-12-17',preferences:{},read:()=>async()=>'',valid:()=>true,save:()=>{},setLarge:()=>{},back:()=>{},assistant:()=>{},settings:()=>{}});
+ $('module-settings-btn').onclick=()=>{$('module-settings-dialog').showModal();loadModuleSettings();};
+ setupModuleFinder(org,cards);
+ window.asMember=()=>{org.role='member';setupModuleFinder(org,cards);};
+ `;
+ await page.route('**/*.supabase.co/**',r=>r.abort());
+ await page.route('**/app.js*',r=>r.fulfill({contentType:'text/javascript',body:fixture}));
+ await page.goto('/');
+ const cards=page.locator('#module-grid article');
+ await expect(cards).toHaveCount(40);
+ const visible=await cards.evaluateAll(nodes=>nodes.filter(n=>{const r=n.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight-64&&r.width>0;}).length);
+ console.log('MODULES_VISIBLE',info.project.name,visible);
+ expect(visible).toBeGreaterThanOrEqual(6);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await expect(page.locator('#hub-panel')).toBeHidden();
+ await cards.first().click();await expect(page.locator('#workspace-view')).toHaveAttribute('data-open','k0');
+ await page.locator('#hub-options').click();await expect(page.locator('#hub-category')).toBeVisible();
+ await page.locator('#hub-options').click();
+ await page.locator('#hub-query').fill('출석');await expect(page.locator('#module-grid article:visible')).toHaveCount(1);
+ await page.locator('#hub-reset').click();await page.locator('#hub-add').click();
+ const checkbox=page.locator('#builtin-module-settings [data-enabled]').first();
+ await expect(checkbox).toBeVisible();await checkbox.check();await expect(checkbox).toBeChecked();
+ await page.keyboard.press('Escape');await page.evaluate(()=>window.asMember());await expect(page.locator('#hub-add')).toBeHidden();
+});
