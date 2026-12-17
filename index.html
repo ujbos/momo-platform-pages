@@ -191,6 +191,19 @@ dialog.storage-tools{width:min(94vw,560px);max-height:90dvh;overflow:auto;box-si
  html.large-momo .module-toolbar #hub-query{flex-basis:100%}
 }
 @media(max-width:335px){html:not(.large-momo) #workspace-view:has(#hub-description input:not(:checked)) #module-grid:not(.hub-list){grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style><style>
+.dialog .intro-label{display:block;min-width:0}
+.intro-heading{display:flex;align-items:baseline;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.intro-count{color:#536780;font-size:14px;font-weight:500;font-variant-numeric:tabular-nums}
+.dialog textarea:is(#settings-description,#org-description){
+ display:block;box-sizing:border-box;width:100%;min-width:0;margin:8px 0 0;padding:11px 13px;
+ font:inherit;font-weight:400;font-size:16px;line-height:1.6;color:#17243a;
+ background:#fff;border:1px solid #dfe4ec;border-radius:10px;overflow-wrap:anywhere;
+ min-height:152px;min-height:calc(5lh + 24px);max-height:clamp(200px,40vh,340px);
+ field-sizing:content;resize:vertical;overflow-y:auto
+}
+.intro-label textarea::placeholder{color:#657187;opacity:1}
+.dialog .intro-label textarea:focus{border-color:#b18a37;box-shadow:0 0 0 3px #b18a3718}
 </style></head>
 <body>
   <div class="app-shell">
@@ -368,7 +381,10 @@ dialog.storage-tools{width:min(94vw,560px);max-height:90dvh;overflow:auto;box-si
     <form id="org-form">
       <div class="dialog-head"><div><h2>우리 모임 만들기</h2></div><button type="button" id="close-dialog" class="close-btn" aria-label="닫기">×</button></div>
       <label>모임 이름<input id="org-name" maxlength="120" placeholder="예: 우리 동호회" required></label>
-      <details><summary style="cursor:pointer;padding:12px 0">소개·활동 지역 입력 (선택)</summary><label>모임 소개 (선택)<textarea id="org-description" maxlength="500" rows="3" placeholder="어떤 모임인지 간단히 소개해 주세요."></textarea></label>
+      <details><summary style="cursor:pointer;padding:12px 0">소개·활동 지역 입력 (선택)</summary><label class="intro-label" for="org-description">
+        <span class="intro-heading"><span>모임 소개 (선택)</span><span class="intro-count" id="org-description-count" aria-hidden="true">0 / 500자</span></span>
+        <textarea id="org-description" maxlength="500" rows="5" aria-label="모임 소개 (선택)" placeholder="모임의 목적과 주로 하는 활동을 적어 주세요."></textarea>
+      </label>
       <label>활동 지역 (선택)<input id="org-region" maxlength="80" placeholder="예: 경북 구미시, 서울 강남구"></label>
       </details>
       <label class="org-visibility-choice"><input id="org-is-public" type="checkbox"><span><strong>🔎 공개 모임으로 등록</strong><small>체크하면 로그인하지 않은 사람도 모모에서 이 모임을 검색할 수 있습니다. 체크하지 않으면 비공개로 유지됩니다.</small></span></label>
@@ -390,7 +406,10 @@ dialog.storage-tools{width:min(94vw,560px);max-height:90dvh;overflow:auto;box-si
       <button id="create-org-submit" class="button button-primary full" type="submit">모임 만들기</button>
     </form>
   </dialog>
-  <dialog id="settings-dialog" class="dialog"><form id="settings-form"><div class="dialog-head"><div><h2>단체 기본 설정</h2></div><button type="button" id="settings-close" class="close-btn" aria-label="닫기">×</button></div><label>단체명<input id="settings-name" maxlength="120" required placeholder="단체 이름"></label><label>모임 소개<textarea id="settings-description" maxlength="500" rows="3" placeholder="모임의 목적과 활동을 소개해 주세요."></textarea></label><label>활동 지역<input id="settings-region" maxlength="80" placeholder="예: 경북 구미시, 서울 강남구"></label><label class="org-visibility-choice"><input id="settings-is-public" type="checkbox"><span><strong>공개 모임</strong><small>공개 모임으로 설정하면 누구나 모모에서 검색할 수 있습니다.</small></span></label><label>단체 대표 사진 (선택)<input id="settings-logo" type="file" accept="image/png,image/jpeg,image/webp"></label><div id="settings-logo-preview-wrap" class="settings-photo-preview" hidden><img id="settings-logo-preview" alt="단체 대표 사진 미리보기"></div><div class="settings-photo-actions"><button id="settings-photo-delete" class="button button-danger hidden" type="button">현재 사진 삭제</button></div><p class="fine-print">새 사진을 선택하면 기존 사진이 교체됩니다. PNG, JPG, WEBP / 최대 10MB</p><p id="settings-message" class="message" role="status"></p><button id="settings-save" class="button button-primary full" type="submit">변경사항 저장</button></form></dialog>
+  <dialog id="settings-dialog" class="dialog"><form id="settings-form"><div class="dialog-head"><div><h2>단체 기본 설정</h2></div><button type="button" id="settings-close" class="close-btn" aria-label="닫기">×</button></div><label>단체명<input id="settings-name" maxlength="120" required placeholder="단체 이름"></label><label class="intro-label" for="settings-description">
+        <span class="intro-heading"><span>모임 소개 (선택)</span><span class="intro-count" id="settings-description-count" aria-hidden="true">0 / 500자</span></span>
+        <textarea id="settings-description" maxlength="500" rows="5" aria-label="모임 소개 (선택)" placeholder="모임의 목적과 주로 하는 활동을 적어 주세요."></textarea>
+      </label><label>활동 지역<input id="settings-region" maxlength="80" placeholder="예: 경북 구미시, 서울 강남구"></label><label class="org-visibility-choice"><input id="settings-is-public" type="checkbox"><span><strong>공개 모임</strong><small>공개 모임으로 설정하면 누구나 모모에서 검색할 수 있습니다.</small></span></label><label>단체 대표 사진 (선택)<input id="settings-logo" type="file" accept="image/png,image/jpeg,image/webp"></label><div id="settings-logo-preview-wrap" class="settings-photo-preview" hidden><img id="settings-logo-preview" alt="단체 대표 사진 미리보기"></div><div class="settings-photo-actions"><button id="settings-photo-delete" class="button button-danger hidden" type="button">현재 사진 삭제</button></div><p class="fine-print">새 사진을 선택하면 기존 사진이 교체됩니다. PNG, JPG, WEBP / 최대 10MB</p><p id="settings-message" class="message" role="status"></p><button id="settings-save" class="button button-primary full" type="submit">변경사항 저장</button></form></dialog>
   <dialog id="module-settings-dialog" class="dialog module-settings-dialog">
     <div class="dialog-head"><div><h2>모듈 관리</h2></div><button type="button" id="module-settings-close" class="close-btn" aria-label="닫기">×</button></div>
     <p class="fine-print">사용할 모듈을 체크하고 ‘모듈 설정 저장’을 누르세요. 체크를 해제해도 기존 자료는 보관됩니다.</p>
@@ -505,6 +524,17 @@ dialog.storage-tools{width:min(94vw,560px);max-height:90dvh;overflow:auto;box-si
     },true);
     notice.querySelector("button").onclick=()=>location.reload();
   })();
+  </script>
+  <script>
+  for (const id of ["settings-description","org-description"]) {
+    const field=document.getElementById(id);
+    const count=document.getElementById(id+"-count");
+    const update=()=>{count.textContent=field.value.length+" / "+field.maxLength+"자";};
+    field.addEventListener("input",update);
+    field.form.addEventListener("reset",()=>queueMicrotask(update));
+    new MutationObserver(update).observe(field.closest("dialog"),{attributes:true,attributeFilter:["open"]});
+    update();
+  }
   </script>
   <script id="momo-entry" type="module" src="./app.js?v=20261217-grid1"></script>
 <script>document.getElementById("show-password").addEventListener("change",function(){document.getElementById("password").type=this.checked?"text":"password";});document.getElementById("auth-form").addEventListener("submit",function(){document.getElementById("show-password").checked=false;document.getElementById("password").type="password";});</script>
