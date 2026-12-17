@@ -256,6 +256,10 @@ test('modules first, separate admin checks',async({page},info)=>{
  const visible=await cards.evaluateAll(nodes=>nodes.filter(n=>{const r=n.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight-64&&r.width>0;}).length);
  console.log('MODULES_VISIBLE',info.project.name,visible);
  expect(visible).toBeGreaterThanOrEqual(6);
+ await page.locator('#org-photo-banner').evaluate(node=>{node.hidden=false;});
+ const withPhoto=await cards.evaluateAll(nodes=>nodes.filter(n=>{const r=n.getBoundingClientRect();return r.top>=0&&r.bottom<=innerHeight-64&&r.width>0;}).length);
+ console.log('MODULES_VISIBLE_WITH_PHOTO',info.project.name,withPhoto);
+ expect(withPhoto).toBeGreaterThanOrEqual(6);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
  await expect(page.locator('#hub-panel')).toBeHidden();
  await cards.first().click();await expect(page.locator('#workspace-view')).toHaveAttribute('data-open','k0');
