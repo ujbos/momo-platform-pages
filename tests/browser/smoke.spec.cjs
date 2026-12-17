@@ -28,7 +28,7 @@ test('accessibility audit (report only)',async({page},testInfo)=>{
 test('release regression suite',async({},testInfo)=>{
  test.skip(testInfo.project.name!=='desktop','Run node tests once');
  const {execFileSync}=require('node:child_process');
- execFileSync(process.execPath,['--test','tests/assistant-actions.test.mjs','tests/stability.test.mjs','tests/group-home.test.mjs'],{cwd:require('node:path').resolve(__dirname,'../..')});
+ execFileSync(process.execPath,['--test','tests/assistant-actions.test.mjs','tests/stability.test.mjs','tests/group-home.test.mjs','tests/club.test.mjs'],{cwd:require('node:path').resolve(__dirname,'../..')});
 });
 
 test('failed entry offers reload and quick pins stay scoped',async({page})=>{
@@ -103,4 +103,38 @@ test('group home, large type, guidance and navigation',async({page},testInfo)=>{
  await page.evaluate(()=>window.switchHome());
  await expect(root.getByText('회비 현황')).toBeVisible();
  await expect(root.getByText('확인했어요')).toBeHidden();
+});
+
+test('club module cards, forms and private actions',async({page})=>{
+ await page.route('**/*.supabase.co/**',r=>r.abort());
+ await page.route('**/app.js*',r=>r.fulfill({contentType:'text/javascript',body:`
+ import {renderClub} from "./modules/club.mjs?v=1";
+ const root=document.createElement("main");document.body.replaceChildren(root);
+ const people=[{id:"p",full_name:"모모",graduation_cohort:2}];
+ const row={day:"2026-12-01",id:"r",person_id:"p",title:"청팀",extra:"백팀",detail:"2026",score_a:2,score_b:1,state:"신청",expense_id:"bill"};
+ const db={from:table=>({select(){return this},eq(){return this},order(){return this},table})};
+ window.club=(key,admin)=>renderClub({key,db,root,org:"sample",user:"user",admin,current:()=>true,
+ load:async fn=>({organization_people:people,organization_club_entries:key==="trips"?[row,{...row,id:"r2"}]:[row],
+ organization_event_expenses:[{id:"bill",title:"경비",total_amount:35000,event_date:row.day}]})[fn().table]||[],
+ expensesEnabled:true,openExpenses:()=>{},today:"2026-12-17",personName:p=>p.full_name,nickname:()=>"사용자"});
+ await window.club("league",true);
+ `}));
+ await page.goto('/');
+ const panel=page.locator('.club-panel');
+ await expect(panel.locator('.club-summary')).toContainText('1위 청팀');
+ await panel.getByText('＋ 경기 결과 등록').click();
+ await expect(panel.locator('form input[type=number]')).toHaveCount(2);
+ for(const key of ['officers','player_stats','gear','shifts','suggestions','cohorts','trips']){
+  await page.evaluate(k=>window.club(k,true),key);
+  await expect(panel.locator('article').first()).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ }
+ await expect(panel.locator('.club-summary')).toContainText('35,000원');
+ await page.evaluate(()=>window.club('shifts',false));
+ await expect(panel.getByText('＋ 휴가 신청')).toBeVisible();
+ await expect(panel.getByText('처리·답변')).toHaveCount(0);
+ await page.evaluate(()=>window.club('suggestions',false));
+ await panel.getByText('＋ 건의 작성').click();
+ await expect(panel.locator('textarea')).toBeVisible();
+ await expect(panel.getByText('보관')).toHaveCount(0);
 });
