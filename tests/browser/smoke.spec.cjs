@@ -397,7 +397,7 @@ test('OpenUI finance draft checks access, edit, cancel, then save once',async({p
  const source=require('node:fs').readFileSync(require('node:path').resolve(__dirname,'../../app.js'),'utf8');
  const slice=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b,source.indexOf(a)));
  const fixture=[
- source.split('\n')[0],
+ source.split('\n').find(s=>s.startsWith('import ')&&s.includes('/transaction-draft.mjs')),
  slice('function el(tag,text,cls)','function moduleMsg('),
  source.split('\n').find(s=>s.startsWith('function act(text')),
  slice('function setBusy(button,','function createOrganizationSlug'),

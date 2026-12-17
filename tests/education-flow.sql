@@ -1,11 +1,11 @@
 do $qa$
-declare o uuid:=gen_random_uuid(); otherorg uuid:=gen_random_uuid(); ownerid uuid:=gen_random_uuid(); teacher uuid:=gen_random_uuid(); parentid uuid:=gen_random_uuid(); stranger uuid:=gen_random_uuid();
+declare pupil uuid:=gen_random_uuid(); o uuid:=gen_random_uuid(); otherorg uuid:=gen_random_uuid(); ownerid uuid:=gen_random_uuid(); teacher uuid:=gen_random_uuid(); parentid uuid:=gen_random_uuid(); stranger uuid:=gen_random_uuid();
  student uuid; child2 uuid; course uuid:=gen_random_uuid(); otherclass uuid:=gen_random_uuid(); en uuid:=gen_random_uuid(); en2 uuid:=gen_random_uuid(); link uuid:=gen_random_uuid(); req uuid; secondreq uuid; slotid uuid; d date:=(now() at time zone 'Asia/Seoul')::date; data jsonb; v uuid;
 begin
  begin
- insert into auth.users(id) values(ownerid),(teacher),(parentid),(stranger);
+ insert into auth.users(id) values(pupil),(ownerid),(teacher),(parentid),(stranger);
  insert into public.organizations(id,name,slug,organization_type) values(o,'QA school','qa-'||o,'school'),(otherorg,'QA B','qa-'||otherorg,'school');
- insert into public.organization_memberships(organization_id,user_id,role,status) values(o,ownerid,'owner','active'),(o,teacher,'manager','active'),(o,parentid,'member','active'),(o,stranger,'manager','active'),(otherorg,stranger,'owner','active');
+ insert into public.organization_memberships(organization_id,user_id,role,status) values(o,pupil,'member','active'),(o,ownerid,'owner','active'),(o,teacher,'manager','active'),(o,parentid,'member','active'),(o,stranger,'manager','active'),(otherorg,stranger,'owner','active');
  perform set_config('request.jwt.claim.sub',ownerid::text,true);
  set local role authenticated;
  begin insert into public.education_students(organization_id,full_name) values(o,'raw');raise exception 'raw';exception when insufficient_privilege then null;when raise_exception then if sqlerrm<>'consent required' then raise;end if;end;
@@ -15,6 +15,12 @@ begin
  insert into public.education_classes(organization_id,id,title,weekday,start_time,end_time,instructor_user_id,capacity) values(o,course,'QA',extract(isodow from d), '10:00','11:00',teacher,5),(o,otherclass,'QA2',extract(isodow from d+1),'10:00','11:00',stranger,5);
  insert into public.education_enrollments(organization_id,id,student_id,class_id,status) values(o,en,student,course,'enrolled'),(o,en2,child2,course,'enrolled');
  insert into public.education_guardian_links(id,organization_id,student_id,guardian_user_id,status) values(link,o,student,parentid,'approved'),(gen_random_uuid(),o,child2,parentid,'approved');
+ insert into public.education_student_accounts(organization_id,student_id,user_id,status) values(o,child2,pupil,'approved');
+ perform set_config('request.jwt.claim.sub',pupil::text,true);
+ set local role authenticated;
+ if (select count(*) from public.education_students where organization_id=o)<>1 or not exists(select from public.education_students where id=child2) then raise exception 'student scope';end if;
+ begin perform public.momo_edu_flow(o,'request',jsonb_build_object('id',en2,'date',d));raise exception 'guardian only';exception when insufficient_privilege then null;end;
+ reset role;
  perform set_config('request.jwt.claim.sub',parentid::text,true);
  set local role authenticated;
  begin perform public.momo_edu_flow(otherorg,'list');raise exception 'foreign';exception when insufficient_privilege then null;end;
@@ -53,10 +59,12 @@ begin
  perform public.momo_edu_flow(o,'withdraw',jsonb_build_object('id',child2));
  data:=public.momo_edu_flow(o,'privacy');
  if jsonb_array_length(data->'events')<5 then raise exception 'audit';end if;
+ perform set_config('request.jwt.claim.sub',pupil::text,true);
+ if exists(select from public.education_students where id=child2) then raise exception 'student withdrawal';end if;
  reset role;
  if not exists(select from public.organization_notifications where organization_id=o and recipient_user_id=parentid and notification_type='edu_absence') then raise exception 'missing inbox';end if;
  if not exists(select from public.education_attendance where enrollment_id=en and lesson_date=d and status='absent') or not exists(select from public.education_attendance where enrollment_id=en and lesson_date=d-1 and status='present') then raise exception 'attendance';end if;
  raise exception using errcode='ZX001',message='rollback qa';
  exception when sqlstate 'ZX001' then null;end;
- if exists(select from auth.users where id in(ownerid,teacher,parentid,stranger)) or exists(select from public.organizations where id=o) then raise exception 'qa cleanup';end if;
+ if exists(select from auth.users where id in(pupil,ownerid,teacher,parentid,stranger)) or exists(select from public.organizations where id=o) then raise exception 'qa cleanup';end if;
 end $qa$;
