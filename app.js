@@ -1,4 +1,4 @@
-import {mountHome,dailyReader,suggested} from "./modules/group-home.mjs?v=1";
+import {mountHome,dailyReader,suggested} from "./modules/group-home.mjs?v=2";
 import {calculateFinanceBalance,duesSnapshot,sumWon,eventSnapshot,summarizeAttendancePeriod} from "./modules/reports.mjs?v=1";
 import {withListTimeout,loadPagedRows,readMessage,recentWithoutPins} from "./modules/reads.mjs?v=1";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
@@ -52,7 +52,7 @@ if (inviteQueryToken && /^[a-f0-9]{64}$/i.test(inviteQueryToken)) {
 
 import {answerHelp,shortcuts as helpShortcuts} from "./modules/help.mjs?v=20261211-onboarding";
 
-import { moduleRegistry, moduleInfo, moduleCategories, educationModules } from "./modules/registry.mjs?v=20261216-edu";
+import { moduleRegistry, moduleInfo, moduleCategories, educationModules, clubModules } from "./modules/registry.mjs?v=20261217-club";
 import { modulePermissionCatalog, modulePermissionActions } from "./modules/permissions.mjs";
 const organizationTemplates = {
  sports:{base:["members","schedule","attendance","notices"],extra:["dues","finance","photos","resources","meals","tournament"]},
@@ -2803,7 +2803,25 @@ async function loadOpenModule(key,org,viewer){
   if(!current())return;
   $("module-content").replaceChildren();
   if(selectedOrg?.id!==org?.id||activeModule!==key||!$("module-dialog").open)return;
-  if(key==="members")await renderPeople();
+  if(["cohorts","officers","league","player_stats","trips","gear","shifts","suggestions"].includes(key)){
+   const {renderClub}=await import("./modules/club.mjs?v=1");
+   if(!current())return;
+   const root=$("module-content");
+   const openExpenses=async id=>{
+    if(!current()||!workspaceHas("event_expenses"))return;
+    activeModule="event_expenses";$("module-title").textContent=moduleInfo.event_expenses[1];moduleMsg("");
+    const valid=()=>selectedOrg?.id===org.id&&currentUserId===viewer&&activeModule==="event_expenses"&&$("module-dialog").open;
+    try{await renderEventExpenses(id);}catch{if(valid())moduleMsg("정산을 불러오지 못했습니다.");}
+    if(!valid())return;
+    root.prepend(act("← 여행 계획","button-ghost",()=>{
+     if(!valid())return;
+     activeModule=key;$("module-title").textContent=moduleInfo[key][1];loadOpenModule(key,org,viewer);
+    }));
+    root.querySelector("details[open]")?.scrollIntoView({block:"nearest"});
+   };
+   await renderClub({db:supabase,key,org:org.id,user:viewer,admin:canManageOrg(org),root,current,load:loadPagedRows,personName:rosterName,nickname:accountNickname,today:koreaDay(),openExpenses,expensesEnabled:workspaceHas("event_expenses")});
+  }
+  else if(key==="members")await renderPeople();
   else if(key==="dues")await renderDues();
   else if(key==="finance")await renderFinance();
   else if(key==="event_expenses")await renderEventExpenses();
@@ -4495,16 +4513,16 @@ $("org-form").addEventListener("submit",async e=>{
   const enabledModules=[...$("org-module-options").querySelectorAll('input[type="checkbox"]:checked')].map(x=>x.value);
   if(!enabledModules.includes("members"))enabledModules.push("members");
   const {data,error}=await supabase.functions.invoke("momo-create-organization",{body:{
-   name:$("org-name").value.trim(),description:$("org-description").value.trim(),region:$("org-region").value.trim(),slug:createOrganizationSlug(),organization_type:selectedOrganizationType(),is_public:$("org-is-public").checked,enabled_modules:enabledModules.filter(k=>!educationModules[k])
+   name:$("org-name").value.trim(),description:$("org-description").value.trim(),region:$("org-region").value.trim(),slug:createOrganizationSlug(),organization_type:selectedOrganizationType(),is_public:$("org-is-public").checked,enabled_modules:enabledModules.filter(k=>!educationModules[k]&&!clubModules[k])
   }});
   if(error||data?.error)throw new Error(data?.error||error.message);
   closeModuleDialog($("org-dialog"));
-  const choices=Object.keys(educationModules).map(module_key=>({organization_id:data.organization.id,module_key,enabled:enabledModules.includes(module_key),settings:{}}));
+  const choices=[...Object.keys(educationModules),...Object.keys(clubModules).filter(k=>enabledModules.includes(k))].map(module_key=>({organization_id:data.organization.id,module_key,enabled:enabledModules.includes(module_key),settings:{}}));
   let saved=true;
   if(choices.some(x=>x.enabled)||selectedOrganizationType()==="school"){
    try{saved=!(await supabase.from("organization_modules").upsert(choices,{onConflict:"organization_id,module_key"})).error;}catch{saved=false;}
   }
-  toast(saved?"선택한 관리항목으로 새 모임을 만들었습니다.":"모임을 만들었습니다. 관리항목 설정에서 교육 기능을 다시 선택하세요.");await loadWorkspace();
+  toast(saved?"선택한 관리항목으로 새 모임을 만들었습니다.":"모임을 만들었습니다. 관리항목 설정에서 선택한 추가 기능을 확인하세요.");await loadWorkspace();
   const created=memberships.find(x=>x.id===data.organization.id);if(created)await openOrganization(created,{showSetup:true});
  }catch(error){message("org-message",error.message||"모임을 만들지 못했습니다.");}finally{setBusy(button,false);}
 });
@@ -6676,7 +6694,7 @@ $("org-backup-btn")?.addEventListener("click",async()=>{
  for(const table of tables){
  if(selectedOrg?.id!==org.id)throw new Error("모임이 변경되었습니다.");
  const order=table==="organization_attendance_settings"?"organization_id":"id";
- data[table]=await loadPagedRows(()=>supabase.from(table).select("*").eq("organization_id",org.id).order(order));
+ data[table]=await loadPagedRows(()=>supabase.from(table==="organization_people"?"momo_directory":table).select("*").eq("organization_id",org.id).order(order));
  }
  if(selectedOrg?.id!==org.id)throw new Error("모임이 변경되었습니다.");
  const blob=new Blob([JSON.stringify({format:"momo-core-export-v1",organization_id:org.id,exported_at:new Date().toISOString(),data},null,2)],{type:"application/json"});
