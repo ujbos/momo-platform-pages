@@ -315,7 +315,7 @@ test('pre-beta feedback requires sign-in and handles submit success or failure',
  'const $=id=>document.getElementById(id);let currentUserId=null;',
  'window.signIn=()=>{currentUserId="qa"};window.writes=[];window.fail=false;',
  'const message=(id,text)=>{$(id).textContent=text;};const setBusy=(b,v)=>{b.disabled=v;};const withListTimeout=p=>p;',
- 'const supabase={from:table=>({insert:async data=>{window.writes.push({table,data});return {error:window.fail?new Error("test"):null};}})};',
+ 'const supabase={from:table=>({select(){return this},eq(k,v){if(k==="user_id"&&v!=="qa")throw Error();return this},order(){return this},limit(){return {data:window.rows||[]}},maybeSingle(){return {data:window.writes[0].data}},insert:async data=>{window.writes.push({table,data});return {error:window.fail?new Error("test"):window.repeat?{code:"23505"}:null};}})};',
  source.slice(start,end)
  ].join('\n');
  await page.route('**/*.supabase.co/**',r=>r.abort());
@@ -334,10 +334,23 @@ test('pre-beta feedback requires sign-in and handles submit success or failure',
  await page.locator('#beta-feedback-submit').click();
  await expect(page.locator('#beta-feedback-status')).toContainText('다시 시도');
  await expect(page.locator('#beta-feedback-message')).toHaveValue('가상 개선 의견');
- await page.evaluate(()=>window.fail=false);
+ await page.evaluate(()=>{window.fail=false;window.repeat=true;});
  await page.locator('#beta-feedback-submit').click();
  await expect(page.locator('#beta-feedback-status')).toContainText('접수되었습니다');
  await expect(page.locator('#beta-feedback-message')).toHaveValue('');
- expect(await page.evaluate(()=>window.writes[1])).toEqual({table:'momo_beta_feedback',data:{category:'suggestion',message:'가상 개선 의견',app_version:'0.9-prebeta'}});
+ expect(await page.evaluate(()=>window.writes[1])).toEqual({table:'momo_beta_feedback',data:{category:'suggestion',message:'가상 개선 의견',app_version:'0.9-prebeta',request_id:expect.any(String)}});
+ expect(await page.evaluate(()=>window.writes[0].data.request_id===window.writes[1].data.request_id)).toBeTruthy();
+ await page.locator('#beta-history summary').click();
+ await expect(page.locator('#beta-list')).toContainText('보낸 의견이 없습니다');
+ await page.evaluate(()=>window.rows=Array.from({length:11},(_,i)=>({category:'bug',message:'신고 '+i,status:'reviewing',reply:'<b>검토합니다</b>',created_at:'2026-12-17'})));
+ await page.locator('#beta-refresh').click();
+ await expect(page.locator('#beta-list article')).toHaveCount(10);
+ await expect(page.locator('#beta-list article').first()).toContainText('검토 중');
+ await expect(page.locator('#beta-list article').first()).toContainText('<b>검토합니다</b>');
+ await expect(page.locator('#beta-list b')).toHaveCount(0);
+ await page.locator('#beta-more').click();
+ await expect(page.locator('#beta-list article')).toHaveCount(11);
+ await page.keyboard.press('Escape');
+ await expect(page.locator('#beta-list')).toBeEmpty();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
