@@ -28,7 +28,7 @@ test('accessibility audit (report only)',async({page},testInfo)=>{
 test('release regression suite',async({},testInfo)=>{
  test.skip(testInfo.project.name!=='desktop','Run node tests once');
  const {execFileSync}=require('node:child_process');
- execFileSync(process.execPath,['--test','tests/assistant-actions.test.mjs','tests/stability.test.mjs','tests/group-home.test.mjs','tests/club.test.mjs','tests/ops.test.mjs'],{cwd:require('node:path').resolve(__dirname,'../..')});
+ execFileSync(process.execPath,['--test','tests/assistant-actions.test.mjs','tests/stability.test.mjs','tests/group-home.test.mjs','tests/club.test.mjs','tests/ops.test.mjs','tests/storage.test.mjs'],{cwd:require('node:path').resolve(__dirname,'../..')});
 });
 
 test('failed entry offers reload and quick pins stay scoped',async({page})=>{
@@ -169,4 +169,39 @@ test('recurring tasks require review and record the confirmed outcome',async({pa
  expect(await page.evaluate(()=>window.writes[0].map(x=>x.due_date))).toEqual(['2028-01-31','2028-02-29','2028-03-31']);
  expect(await page.evaluate(()=>window.records().map(x=>x.state))).toEqual(['등록 완료','승인','취소']);
  expect(await page.evaluate(()=>JSON.stringify(window.records()))).not.toContain('가상 점검');
+});
+test('storage usage and review before restore',async({page})=>{
+ const source=require('node:fs').readFileSync(require('node:path').resolve(__dirname,'../../app.js'),'utf8');
+ const fn=source.slice(source.indexOf('async function optimizeOrganizationImage'),source.indexOf('function canManageOrg'));
+ const data=Object.fromEntries(["organization_people","attendance_events","organization_attendance_settings","attendance_records","organization_dues","finance_opening_balances","finance_transactions","organization_notices","organization_schedules"].map(k=>[k,[]]));
+ const fixture=fn+`
+ import {mountStorage,photoFile} from "./modules/storage.mjs?v=1";
+ const dialog=document.createElement("dialog");dialog.className="dialog storage-tools";const content=document.createElement("div");dialog.append(content);document.body.replaceChildren(dialog);dialog.showModal();
+ const data=${JSON.stringify(data)};
+ window.applied=0;
+ const db={rpc:async(name,args)=>({data:name==="momo_group_storage"?{"momo-photos":{files:2,bytes:2048,unknown:0}}:name==="momo_core_snapshot"?{data}:args.p_confirm?(window.applied++,{applied:true}):{counts:{...Object.fromEntries(Object.keys(data).map(k=>[k,0])),organization_notices:1},token:"qa"}})};
+ window.compress=async()=>{
+  const canvas=document.createElement("canvas");canvas.width=2400;canvas.height=240;
+  const ctx=canvas.getContext("2d"),pixels=ctx.createImageData(2400,240);
+  for(let i=0;i<pixels.data.length;i++)pixels.data[i]=i%4===3?255:Math.random()*255;
+  ctx.putImageData(pixels,0,0);
+  const blob=await new Promise(r=>canvas.toBlob(r,"image/png"));
+  const file=new File([blob],"photo.png",{type:"image/png"});
+  const out=await photoFile(file,true,optimizeOrganizationImage);
+  return [out.type,(await createImageBitmap(out)).width,out.size<file.size];
+ };
+ await mountStorage({org:{id:"qa",name:"테스트"},valid:()=>true,db,content});
+ `;
+ await page.route('**/*.supabase.co/**',r=>r.abort());
+ await page.route('**/app.js*',r=>r.fulfill({contentType:'text/javascript',body:fixture}));
+ await page.goto('/');
+ await expect(page.locator('.storage-tools h3').first()).toContainText('2.0 KiB');
+ expect(await page.evaluate(()=>window.compress())).toEqual(["image/webp",2000,true]);
+ data.organization_notices=[{id:"note",organization_id:"qa",title:"QA"}];
+ await page.locator('.storage-tools input[type=file]').setInputFiles({name:"test.json",mimeType:"application/json",buffer:Buffer.from(JSON.stringify({format:"momo-core-export-v1",organization_id:"qa",exported_at:"2026-12-17",data}))});
+ await page.getByText("누락된 자료 비교").click();
+ const apply=page.getByText("누락 1건 추가 복원");
+ await expect(apply).toBeVisible();
+ page.once("dialog",d=>d.dismiss());await apply.click();expect(await page.evaluate(()=>window.applied)).toBe(0);
+ page.once("dialog",d=>d.accept());await apply.click();await expect(page.getByText(/1건을 복원했습니다/)).toBeVisible();
 });
